@@ -48,14 +48,20 @@ public enum WindowMinimizeAction: String, Equatable, Sendable {
     }
 }
 
-/// Complete zero-PII outcome for a handled Feature 2 focus-steal event.
+/// Complete zero-PII outcome for a handled focus-steal event.
 public struct FocusStealOutcome: Equatable, Sendable {
     public let event: FocusStealEvent
     public let minimizeAction: WindowMinimizeAction
+    public let resolvedAction: ResolvedProtectionAction
 
-    public init(event: FocusStealEvent, minimizeAction: WindowMinimizeAction) {
+    public init(
+        event: FocusStealEvent,
+        minimizeAction: WindowMinimizeAction,
+        resolvedAction: ResolvedProtectionAction = .v2MinimizeAndLock
+    ) {
         self.event = event
         self.minimizeAction = minimizeAction
+        self.resolvedAction = resolvedAction
     }
 }
 

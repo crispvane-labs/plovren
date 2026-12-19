@@ -102,6 +102,9 @@ struct DashboardView: View {
     @State private var durationInput: String = ""
     @State private var durationValidationError: String?
     @State private var durationSavedNotice: String?
+    @State private var policyBundleInput: String = ""
+    @State private var selectedPolicyOverride: AppPolicyOverride = .allowlisted
+    @State private var policyValidationError: String?
 
     var body: some View {
         ScrollView {
@@ -112,6 +115,7 @@ struct DashboardView: View {
                     permissionRecoveryCard
                 }
                 autoMinimiseProtectionCard
+                appPoliciesCard
                 lockDurationCard
                 securityBoundaryCard
             }
@@ -155,7 +159,7 @@ struct DashboardView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Plovren")
                     .font(.title.bold())
-                Text("Anti-Typejacking Focus-Guard • Feature 3: Keyboard Block & Countdown HUD")
+                Text("Anti-Typejacking Focus-Guard • Feature 4: Anti-DoS & App Policies")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
@@ -328,8 +332,13 @@ struct DashboardView: View {
                             }
                             .buttonStyle(PlovrenButtonStyle())
                         }
-                        Text("Action: \(outcome.minimizeAction.displayName)")
+                        Text("Policy Result: \(outcome.resolvedAction.displayName)")
                             .font(.callout.bold())
+                        if outcome.resolvedAction == .v2MinimizeAndLock {
+                            Text("Window Action: \(outcome.minimizeAction.displayName)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                         Text("Focus-stealing app (App X): \(outcome.event.sourceAppBundleID)")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -340,6 +349,101 @@ struct DashboardView: View {
                 }
             }
             .padding(6)
+        }
+    }
+
+    private var appPoliciesCard: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Protection Mode, Per-App Policies & Anti-DoS (Feature 4)")
+                    .font(.headline)
+
+                Picker("Global Default Mode", selection: $monitor.defaultMode) {
+                    ForEach(ProtectionMode.allCases, id: \.self) { mode in
+                        Text(mode.displayName).tag(mode)
+                    }
+                }
+                .pickerStyle(.menu)
+
+                Divider()
+
+                Text("Per-App Override (V2 / V1 / Allowlist)")
+                    .font(.subheadline.bold())
+
+                HStack(spacing: 8) {
+                    TextField("e.g. com.apple.calculator", text: $policyBundleInput)
+                        .textFieldStyle(.roundedBorder)
+                        .accessibilityLabel("App bundle identifier")
+
+                    Picker("Policy", selection: $selectedPolicyOverride) {
+                        ForEach(AppPolicyOverride.allCases, id: \.self) { item in
+                            Text(item.displayName).tag(item)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 210)
+
+                    Button("Add Rule") {
+                        addAppPolicyRule()
+                    }
+                    .buttonStyle(PlovrenButtonStyle())
+                }
+
+                if let policyError = policyValidationError {
+                    Text(policyError)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+
+                if !monitor.perAppOverrides.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(monitor.perAppOverrides.keys.sorted(), id: \.self) { bundleID in
+                            if let override = monitor.perAppOverrides[bundleID] {
+                                HStack {
+                                    Text("\(bundleID) — \(override.displayName)")
+                                        .font(.caption)
+                                    Spacer()
+                                    Button("Remove") {
+                                        monitor.removeAppPolicy(for: bundleID)
+                                    }
+                                    .buttonStyle(PlovrenButtonStyle())
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if !monitor.quarantinedBundleIDs.isEmpty {
+                    Divider()
+                    Text("Anti-DoS Quarantined Apps (3+ Focus Steals in 2 Min)")
+                        .font(.subheadline.bold())
+                        .foregroundStyle(.orange)
+
+                    ForEach(monitor.quarantinedBundleIDs, id: \.self) { bundleID in
+                        HStack {
+                            Text(bundleID)
+                                .font(.caption.bold())
+                            Spacer()
+                            Button("Release Quarantine") {
+                                monitor.releaseQuarantine(for: bundleID)
+                            }
+                            .buttonStyle(PlovrenButtonStyle())
+                        }
+                    }
+                }
+            }
+            .padding(6)
+        }
+    }
+
+    private func addAppPolicyRule() {
+        switch PolicyEngine.validateBundleID(policyBundleInput) {
+        case let .valid(bundleID):
+            monitor.setAppPolicy(selectedPolicyOverride, for: bundleID)
+            policyBundleInput = ""
+            policyValidationError = nil
+        case let invalid:
+            policyValidationError = invalid.errorMessage
         }
     }
 

@@ -25,6 +25,7 @@ struct PlovrenMainApp: App {
     @StateObject private var monitor = AccessibilityTextMonitor()
     @StateObject private var appState = PlovrenAppState()
     @State private var hudController = LockoutHUDController()
+    @State private var v1BannerController = V1BannerController()
     @Environment(\.openWindow) private var openWindow
 
     var body: some Scene {
@@ -35,6 +36,7 @@ struct PlovrenMainApp: App {
                     appState.applyAppearance()
                     monitor.lockDurationSeconds = appState.configuration.lockDurationSeconds
                     hudController.bind(to: monitor, appState: appState)
+                    v1BannerController.bind(to: monitor, appState: appState)
                     appDelegate.onReopenMainWindow = {
                         openWindow(id: "main-dashboard")
                         NSApp.activate(ignoringOtherApps: true)

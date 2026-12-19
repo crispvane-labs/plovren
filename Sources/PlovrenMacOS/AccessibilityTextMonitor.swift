@@ -21,9 +21,19 @@ public final class AccessibilityTextMonitor: ObservableObject {
     @Published public private(set) var keyboardLockState: KeyboardLockState = .unlocked
     @Published public private(set) var keyboardGateError: String?
     @Published public var lockDurationSeconds: Int = PlovrenConfiguration.defaultLockDurationSeconds
+    @Published public var defaultMode: ProtectionMode {
+        didSet {
+            policyEngine.defaultMode = defaultMode
+            UserDefaults.standard.set(defaultMode.rawValue, forKey: "plovren.defaultMode")
+        }
+    }
+    @Published public private(set) var perAppOverrides: [String: AppPolicyOverride] = [:]
+    @Published public private(set) var quarantinedBundleIDs: [String] = []
+    @Published public private(set) var activeV1BannerMessage: String?
 
     private var tracker = ActiveTextboxTracker(hasAccessibilityPermission: false)
     private var focusStealDetector = FocusStealDetector()
+    private var policyEngine = PolicyEngine()
     private let keyboardGate = KeyboardGate()
     private var intentionalSwitchObserver: IntentionalSwitchObserver?
     private var lastObservedFrontmostPID: pid_t?
@@ -38,6 +48,18 @@ public final class AccessibilityTextMonitor: ObservableObject {
     public init() {
         let savedArmed = UserDefaults.standard.object(forKey: "plovren.isProtectionArmed") as? Bool
         self.isProtectionArmed = savedArmed ?? true
+
+        let savedModeRaw = UserDefaults.standard.string(forKey: "plovren.defaultMode")
+        let mode = savedModeRaw.flatMap(ProtectionMode.init(rawValue:)) ?? .v2MinimizeAndLock
+        self.defaultMode = mode
+
+        var loadedOverrides: [String: AppPolicyOverride] = [:]
+        if let data = UserDefaults.standard.data(forKey: "plovren.perAppOverrides"),
+           let decoded = try? JSONDecoder().decode([String: AppPolicyOverride].self, from: data) {
+            loadedOverrides = decoded
+        }
+        self.perAppOverrides = loadedOverrides
+        self.policyEngine = PolicyEngine(defaultMode: mode, perAppOverrides: loadedOverrides)
     }
 
     isolated deinit {
@@ -126,6 +148,33 @@ public final class AccessibilityTextMonitor: ObservableObject {
 
     public func clearLastFocusStealOutcome() {
         lastFocusStealOutcome = nil
+    }
+
+    public func dismissV1Banner() {
+        activeV1BannerMessage = nil
+    }
+
+    public func setAppPolicy(_ override: AppPolicyOverride, for bundleID: String) {
+        policyEngine.setOverride(override, for: bundleID)
+        syncPolicyState()
+    }
+
+    public func removeAppPolicy(for bundleID: String) {
+        policyEngine.removeOverride(for: bundleID)
+        syncPolicyState()
+    }
+
+    public func releaseQuarantine(for bundleID: String) {
+        policyEngine.dosGuard.releaseQuarantine(for: bundleID)
+        syncPolicyState()
+    }
+
+    private func syncPolicyState() {
+        perAppOverrides = policyEngine.perAppOverrides
+        quarantinedBundleIDs = policyEngine.dosGuard.quarantinedBundleIDs.sorted()
+        if let encoded = try? JSONEncoder().encode(policyEngine.perAppOverrides) {
+            UserDefaults.standard.set(encoded, forKey: "plovren.perAppOverrides")
+        }
     }
 
     /// Immediately releases the keyboard block and clears the countdown state.
@@ -278,18 +327,49 @@ public final class AccessibilityTextMonitor: ObservableObject {
             selfBundleID: selfBundleID,
             now: Date()
         ) {
-            // Engage keyboard gate immediately so zero in-flight keystrokes slip through while minimising App Y
-            _ = keyboardGate.engage()
-            let minimizeAction = WindowMinimizer.minimizeOrHide(pid: stealEvent.targetAppPID)
-            lastFocusStealOutcome = FocusStealOutcome(
-                event: stealEvent,
-                minimizeAction: minimizeAction
-            )
-            engageKeyboardLock(event: stealEvent, minimizeAction: minimizeAction)
+            let resolvedAction = policyEngine.resolveAction(for: stealEvent)
+            syncPolicyState()
+
+            switch resolvedAction {
+            case .allowlistedIgnored:
+                break
+            case .v2MinimizeAndLock:
+                // Engage keyboard gate immediately so zero in-flight keystrokes slip through while minimising App Y
+                _ = keyboardGate.engage()
+                let minimizeAction = WindowMinimizer.minimizeOrHide(pid: stealEvent.targetAppPID)
+                lastFocusStealOutcome = FocusStealOutcome(
+                    event: stealEvent,
+                    minimizeAction: minimizeAction,
+                    resolvedAction: .v2MinimizeAndLock
+                )
+                engageKeyboardLock(event: stealEvent, minimizeAction: minimizeAction)
+            case .v1DeferredBanner:
+                restoreFocusToApp(pid: stealEvent.targetAppPID)
+                lastFocusStealOutcome = FocusStealOutcome(
+                    event: stealEvent,
+                    minimizeAction: .minimizedWindow,
+                    resolvedAction: .v1DeferredBanner
+                )
+                activeV1BannerMessage = "V1 Focus Lock: Restored focus to \(stealEvent.targetAppBundleID) after \(stealEvent.sourceAppBundleID) tried to steal focus."
+            case .antiDoSQuarantined:
+                restoreFocusToApp(pid: stealEvent.targetAppPID)
+                lastFocusStealOutcome = FocusStealOutcome(
+                    event: stealEvent,
+                    minimizeAction: .minimizedWindow,
+                    resolvedAction: .antiDoSQuarantined
+                )
+                activeV1BannerMessage = "Anti-DoS Quarantine: \(stealEvent.sourceAppBundleID) triggered 3+ focus steals in 2 minutes and was downgraded to silent V1 deferral."
+            }
         }
 
         attachObserverToFrontmostApp()
         refreshPermissionAndState()
+    }
+
+    private func restoreFocusToApp(pid: pid_t) {
+        if let app = NSRunningApplication(processIdentifier: pid) {
+            app.activate(options: [])
+        }
     }
 
     private func triggerSimulatedExternalFocusSteal() {
