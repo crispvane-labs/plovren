@@ -1,0 +1,325 @@
+import PlovrenCore
+import PlovrenMacOS
+import SwiftUI
+
+enum HelpDocumentTopic: String, Identifiable {
+    case featuresAndUsage = "Features and Usage guide"
+    case legalAndLicenses = "Legal & Licenses"
+    case privacyAndSecurity = "Privacy & Security"
+    case reportAConcern = "Report a Concern"
+    case thirdPartyNotices = "Third Party Notices & Consent"
+    case aboutPlovren = "About Plovren"
+
+    var id: String { rawValue }
+
+    var bodyText: String {
+        switch self {
+        case .featuresAndUsage:
+            return """
+            Plovren monitors whether an active editable text field (such as AXTextField, AXTextArea, AXComboBox, AXSearchField, or an editable web text control) currently has focus on macOS.
+
+            Feature 1 (Active): Live active-textbox detection with Menu Bar shield indicator and configurable lock duration (default: 30 seconds, range: 1–120 seconds).
+            Upcoming Features: Unexpected focus-steal auto-minimise, 30-second global keyboard input block with live menu bar countdown and top-right HUD, Anti-DoS circuit breaker, and zero-PII hash-chained forensic audit log.
+            """
+        case .legalAndLicenses:
+            return """
+            Plovren is developed by CrispVane Labs. All brand names, icons, and trademarks are reserved.
+
+            Public documentation, privacy policy, and support pages are hosted at:
+            https://crispvanelabs.com/plovren
+            """
+        case .privacyAndSecurity:
+            return """
+            Zero-PII & Local-First Guarantee:
+            • Plovren runs 100% locally and offline. No user accounts, cloud telemetry, or network calls are required.
+            • Plovren inspects only Accessibility role metadata (e.g., AXTextField) and frontmost app bundle identifiers. It never reads, logs, stores, or transmits typed characters, textbox contents, or window titles.
+
+            macOS Security Boundary:
+            • System-level macOS Secure Event Input prompts (SIP, TCC, Keychain / SecurityAgent) cannot be intercepted by user-space applications.
+            """
+        case .reportAConcern:
+            return """
+            To report a security vulnerability or functional concern, please visit the Plovren support and security portal at:
+            https://crispvanelabs.com/plovren/support
+            """
+        case .thirdPartyNotices:
+            return """
+            Plovren v0.1.0 uses only native Apple macOS system frameworks (SwiftUI, AppKit, Foundation, ApplicationServices) with zero third-party runtime dependencies and zero third-party AI data sharing.
+            """
+        case .aboutPlovren:
+            return """
+            Plovren v0.1.0 (macOS Apple Silicon)
+            Anti-Typejacking Focus-Guard & Accidental Authorisation Blocker
+
+            Built by CrispVane Labs — Local-First, Zero-PII Cybersecurity Utility.
+            https://crispvanelabs.com/plovren
+            """
+        }
+    }
+}
+
+@MainActor
+final class PlovrenAppState: ObservableObject {
+    @Published var isDarkMode: Bool {
+        didSet {
+            UserDefaults.standard.set(isDarkMode, forKey: "plovren.isDarkMode")
+            applyAppearance()
+        }
+    }
+
+    @Published var configuration: PlovrenConfiguration {
+        didSet {
+            UserDefaults.standard.set(configuration.lockDurationSeconds, forKey: "plovren.lockDurationSeconds")
+        }
+    }
+
+    @Published var activeHelpTopic: HelpDocumentTopic?
+
+    init() {
+        let savedDark = UserDefaults.standard.object(forKey: "plovren.isDarkMode") as? Bool
+        self.isDarkMode = savedDark ?? false
+
+        let savedDuration = UserDefaults.standard.object(forKey: "plovren.lockDurationSeconds") as? Int
+        self.configuration = PlovrenConfiguration(
+            lockDurationSeconds: savedDuration ?? PlovrenConfiguration.defaultLockDurationSeconds
+        )
+        applyAppearance()
+    }
+
+    func toggleAppearance() {
+        isDarkMode.toggle()
+    }
+
+    func applyAppearance() {
+        NSApp?.appearance = NSAppearance(named: isDarkMode ? .darkAqua : .aqua)
+    }
+}
+
+struct DashboardView: View {
+    @ObservedObject var monitor: AccessibilityTextMonitor
+    @ObservedObject var appState: PlovrenAppState
+
+    @State private var durationInput: String = ""
+    @State private var durationValidationError: String?
+    @State private var durationSavedNotice: String?
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                headerSection
+                liveStatusCard
+                if !monitor.hasAccessibilityPermission {
+                    permissionRecoveryCard
+                }
+                lockDurationCard
+                securityBoundaryCard
+            }
+            .padding(22)
+        }
+        .frame(minWidth: 520, minHeight: 460)
+        .onAppear {
+            durationInput = String(appState.configuration.lockDurationSeconds)
+            monitor.startMonitoring()
+        }
+        .sheet(item: $appState.activeHelpTopic) { topic in
+            VStack(alignment: .leading, spacing: 14) {
+                Text(topic.rawValue)
+                    .font(.title2.bold())
+                ScrollView {
+                    Text(topic.bodyText)
+                        .font(.body)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                HStack {
+                    Spacer()
+                    Button("Close") {
+                        appState.activeHelpTopic = nil
+                    }
+                    .buttonStyle(PlovrenButtonStyle())
+                }
+            }
+            .padding(22)
+            .frame(minWidth: 440, minHeight: 280)
+        }
+    }
+
+    private var headerSection: some View {
+        HStack(alignment: .center, spacing: 12) {
+            Image(systemName: monitor.status.menuBarSymbolName)
+                .font(.system(size: 30, weight: .semibold))
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Plovren")
+                    .font(.title.bold())
+                Text("Anti-Typejacking Focus-Guard • Feature 1: Active-Textbox Monitor")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer()
+
+            Button(appState.isDarkMode ? "Switch to Light Mode" : "Switch to Dark Mode") {
+                appState.toggleAppearance()
+            }
+            .buttonStyle(PlovrenButtonStyle())
+            .accessibilityLabel("Switch Light and Dark modes")
+        }
+    }
+
+    private var liveStatusCard: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("Live Shield Status")
+                        .font(.headline)
+                    Spacer()
+                    Text(monitor.status.menuBarTitle)
+                        .font(.subheadline.bold())
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(
+                            Capsule().fill(statusBadgeColor.opacity(0.18))
+                        )
+                        .foregroundStyle(statusBadgeColor)
+                        .accessibilityLabel("Current shield status: \(monitor.status.menuBarTitle)")
+                }
+
+                Divider()
+
+                switch monitor.status {
+                case .permissionRequired:
+                    Text("Accessibility permission is required before Plovren can detect active textboxes in other macOS apps.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                case let .idle(frontmostBundleID):
+                    Text("No editable textbox is currently focused.")
+                        .font(.callout)
+                    if let frontmostBundleID {
+                        Text("Frontmost app: \(frontmostBundleID)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                case let .textboxActive(appBundleID, role):
+                    Text("Active editable textbox detected — ready to arm focus-steal protection.")
+                        .font(.callout.bold())
+                    Text("App bundle ID: \(appBundleID)  •  AX Role: \(role)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                HStack(spacing: 10) {
+                    Button("Refresh Status Now") {
+                        monitor.refreshPermissionAndState()
+                    }
+                    .buttonStyle(PlovrenButtonStyle())
+                }
+                .padding(.top, 4)
+            }
+            .padding(6)
+        }
+    }
+
+    private var permissionRecoveryCard: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 10) {
+                Label("Accessibility Permission Required", systemImage: "lock.shield")
+                    .font(.headline)
+                Text("Grant Plovren Accessibility access in System Settings → Privacy & Security → Accessibility so it can detect when your cursor is blinking in a textbox. Plovren never reads or logs typed text.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                HStack(spacing: 10) {
+                    Button("Prompt for Accessibility Access") {
+                        monitor.requestAccessibilityPermission()
+                    }
+                    .buttonStyle(PlovrenButtonStyle())
+
+                    Button("Open Accessibility Settings") {
+                        monitor.openAccessibilitySettings()
+                    }
+                    .buttonStyle(PlovrenButtonStyle())
+                }
+            }
+            .padding(6)
+        }
+    }
+
+    private var lockDurationCard: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Keyboard Block Duration (Seconds)")
+                    .font(.headline)
+                Text("Default is 30 seconds (valid range: 1–120 seconds). This setting will govern the countdown timer and keyboard block.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+
+                HStack(spacing: 10) {
+                    TextField("30", text: $durationInput)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 100)
+                        .accessibilityLabel("Keyboard block duration in seconds")
+
+                    Button("Save Duration") {
+                        saveDuration()
+                    }
+                    .buttonStyle(PlovrenButtonStyle())
+
+                    Button("Reset to 30s") {
+                        durationInput = "30"
+                        saveDuration()
+                    }
+                    .buttonStyle(PlovrenButtonStyle())
+                }
+
+                if let error = durationValidationError {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                } else if let saved = durationSavedNotice {
+                    Text(saved)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(6)
+        }
+    }
+
+    private var securityBoundaryCard: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Zero-PII & macOS Security Boundary")
+                    .font(.headline)
+                Text("Plovren runs 100% locally with zero network dependency, zero telemetry, and zero keystroke content capture. Note: macOS Secure Event Input prompts (SIP/TCC/Keychain SecurityAgent) cannot be intercepted by user-space apps.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(6)
+        }
+    }
+
+    private var statusBadgeColor: Color {
+        switch monitor.status {
+        case .permissionRequired:
+            return .orange
+        case .idle:
+            return .secondary
+        case .textboxActive:
+            return .green
+        }
+    }
+
+    private func saveDuration() {
+        switch PlovrenConfiguration.validateLockDurationInput(durationInput) {
+        case let .valid(seconds):
+            appState.configuration.lockDurationSeconds = seconds
+            durationInput = String(seconds)
+            durationValidationError = nil
+            durationSavedNotice = "Saved: keyboard block duration set to \(seconds) seconds."
+        case let invalid:
+            durationValidationError = invalid.errorMessage
+            durationSavedNotice = nil
+        }
+    }
+}
