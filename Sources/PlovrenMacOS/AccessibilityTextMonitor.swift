@@ -3,24 +3,41 @@ import AppKit
 import Foundation
 import PlovrenCore
 
-/// macOS Accessibility monitor for Feature 1: detects whether the active frontmost
-/// application currently has a focused/selected editable textbox without ever
-/// reading or logging text values or window titles.
+/// macOS Accessibility monitor for Features 1 & 2:
+/// - Feature 1: Detects active editable textboxes without reading text or window titles.
+/// - Feature 2: Detects unexpected focus steals (suppressing intentional user switches <= 500ms)
+///   and immediately minimises the originating App Y window (or hides it if Full-Screen).
 @MainActor
 public final class AccessibilityTextMonitor: ObservableObject {
     @Published public private(set) var status: GuardStatus = .permissionRequired
     @Published public private(set) var hasAccessibilityPermission: Bool = false
+    @Published public var isProtectionArmed: Bool {
+        didSet {
+            UserDefaults.standard.set(isProtectionArmed, forKey: "plovren.isProtectionArmed")
+        }
+    }
+    @Published public private(set) var lastFocusStealOutcome: FocusStealOutcome?
+    @Published public private(set) var simulationCountdown: Int?
 
     private var tracker = ActiveTextboxTracker(hasAccessibilityPermission: false)
+    private var focusStealDetector = FocusStealDetector()
+    private var intentionalSwitchObserver: IntentionalSwitchObserver?
+    private var lastObservedFrontmostPID: pid_t?
     private var workspaceObserver: NSObjectProtocol?
     private var pollTimer: Timer?
+    private var simulationTimer: Timer?
     private var axObserver: AXObserver?
     private var observedPID: pid_t?
 
-    public init() {}
+    public init() {
+        let savedArmed = UserDefaults.standard.object(forKey: "plovren.isProtectionArmed") as? Bool
+        self.isProtectionArmed = savedArmed ?? true
+    }
 
     isolated deinit {
         pollTimer?.invalidate()
+        simulationTimer?.invalidate()
+        intentionalSwitchObserver?.stop()
         if let workspaceObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(workspaceObserver)
         }
@@ -36,15 +53,24 @@ public final class AccessibilityTextMonitor: ObservableObject {
     public func startMonitoring() {
         refreshPermissionAndState()
 
+        if intentionalSwitchObserver == nil {
+            let observer = IntentionalSwitchObserver { [weak self] signal, timestamp in
+                self?.focusStealDetector.recordIntentionalSwitch(signal: signal, at: timestamp)
+            }
+            observer.start()
+            intentionalSwitchObserver = observer
+        }
+
         if workspaceObserver == nil {
             workspaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
                 forName: NSWorkspace.didActivateApplicationNotification,
                 object: nil,
                 queue: .main
-            ) { [weak self] _ in
+            ) { [weak self] notification in
+                let activatedApp = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                let activatedBundleID = activatedApp?.bundleIdentifier ?? ""
                 Task { @MainActor in
-                    self?.attachObserverToFrontmostApp()
-                    self?.refreshPermissionAndState()
+                    self?.handleApplicationActivated(bundleID: activatedBundleID)
                 }
             }
         }
@@ -63,6 +89,11 @@ public final class AccessibilityTextMonitor: ObservableObject {
     public func stopMonitoring() {
         pollTimer?.invalidate()
         pollTimer = nil
+        simulationTimer?.invalidate()
+        simulationTimer = nil
+        simulationCountdown = nil
+        intentionalSwitchObserver?.stop()
+        intentionalSwitchObserver = nil
         if let workspaceObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(workspaceObserver)
             self.workspaceObserver = nil
@@ -84,12 +115,53 @@ public final class AccessibilityTextMonitor: ObservableObject {
         }
     }
 
+    public func clearLastFocusStealOutcome() {
+        lastFocusStealOutcome = nil
+    }
+
+    /// Schedules a harmless simulated focus steal by activating macOS Calculator after `delaySeconds`,
+    /// allowing the user to switch to Notes/TextEdit and verify auto-minimise end-to-end.
+    public func scheduleSimulatedFocusSteal(delaySeconds: Int = 5) {
+        simulationTimer?.invalidate()
+        simulationCountdown = max(1, delaySeconds)
+
+        simulationTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.tickSimulatedFocusSteal()
+            }
+        }
+    }
+
+    private func tickSimulatedFocusSteal() {
+        guard let current = simulationCountdown else {
+            simulationTimer?.invalidate()
+            simulationTimer = nil
+            return
+        }
+        let next = current - 1
+        if next <= 0 {
+            simulationTimer?.invalidate()
+            simulationTimer = nil
+            simulationCountdown = nil
+            triggerSimulatedExternalFocusSteal()
+        } else {
+            simulationCountdown = next
+        }
+    }
+
+    public func cancelSimulatedFocusSteal() {
+        simulationTimer?.invalidate()
+        simulationTimer = nil
+        simulationCountdown = nil
+    }
+
     public func refreshPermissionAndState() {
         let trusted = AXIsProcessTrusted()
         hasAccessibilityPermission = trusted
 
         guard trusted else {
             detachAXObserver()
+            lastObservedFrontmostPID = nil
             status = tracker.evaluate(
                 hasAccessibilityPermission: false,
                 frontmostBundleID: nil,
@@ -100,8 +172,9 @@ public final class AccessibilityTextMonitor: ObservableObject {
 
         let frontApp = NSWorkspace.shared.frontmostApplication
         let bundleID = frontApp?.bundleIdentifier ?? "unknown.app"
+        let pid = frontApp?.processIdentifier
 
-        if let pid = frontApp?.processIdentifier, pid != observedPID {
+        if let pid, pid != observedPID {
             attachObserverToFrontmostApp()
         }
 
@@ -111,6 +184,38 @@ public final class AccessibilityTextMonitor: ObservableObject {
             frontmostBundleID: bundleID,
             focusedElement: descriptor
         )
+        lastObservedFrontmostPID = pid
+    }
+
+    private func handleApplicationActivated(bundleID: String) {
+        let previousStatus = status
+        let previousPID = lastObservedFrontmostPID
+        let selfBundleID = Bundle.main.bundleIdentifier ?? "com.crispvanelabs.plovren"
+
+        if let stealEvent = focusStealDetector.evaluateAppActivation(
+            isProtectionArmed: isProtectionArmed && hasAccessibilityPermission,
+            previousStatus: previousStatus,
+            previousPID: previousPID,
+            newAppBundleID: bundleID,
+            selfBundleID: selfBundleID,
+            now: Date()
+        ) {
+            let minimizeAction = WindowMinimizer.minimizeOrHide(pid: stealEvent.targetAppPID)
+            lastFocusStealOutcome = FocusStealOutcome(
+                event: stealEvent,
+                minimizeAction: minimizeAction
+            )
+        }
+
+        attachObserverToFrontmostApp()
+        refreshPermissionAndState()
+    }
+
+    private func triggerSimulatedExternalFocusSteal() {
+        let calculatorURL = URL(fileURLWithPath: "/System/Applications/Calculator.app")
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = true
+        NSWorkspace.shared.openApplication(at: calculatorURL, configuration: config) { _, _ in }
     }
 
     private func attachObserverToFrontmostApp() {

@@ -111,6 +111,7 @@ struct DashboardView: View {
                 if !monitor.hasAccessibilityPermission {
                     permissionRecoveryCard
                 }
+                autoMinimiseProtectionCard
                 lockDurationCard
                 securityBoundaryCard
             }
@@ -153,7 +154,7 @@ struct DashboardView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Plovren")
                     .font(.title.bold())
-                Text("Anti-Typejacking Focus-Guard • Feature 1: Active-Textbox Monitor")
+                Text("Anti-Typejacking Focus-Guard • Feature 2: Focus-Steal Auto-Minimise")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
@@ -239,6 +240,80 @@ struct DashboardView: View {
                         monitor.openAccessibilitySettings()
                     }
                     .buttonStyle(PlovrenButtonStyle())
+                }
+            }
+            .padding(6)
+        }
+    }
+
+    private var autoMinimiseProtectionCard: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("Focus-Steal Auto-Minimise (Feature 2)")
+                        .font(.headline)
+                    Spacer()
+                    Text(monitor.isProtectionArmed ? "Armed" : "Paused")
+                        .font(.subheadline.bold())
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(
+                            Capsule().fill((monitor.isProtectionArmed ? Color.green : Color.secondary).opacity(0.18))
+                        )
+                        .foregroundStyle(monitor.isProtectionArmed ? .green : .secondary)
+                }
+
+                Text("When another app unexpectedly steals focus while a textbox is active (without a user click, Cmd+Tab, or Cmd+Space within 500 ms), Plovren immediately minimises the originating app window—or hides it if Full-Screen.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+
+                HStack(spacing: 10) {
+                    Button(monitor.isProtectionArmed ? "Pause Protection" : "Arm Protection") {
+                        monitor.isProtectionArmed.toggle()
+                    }
+                    .buttonStyle(PlovrenButtonStyle())
+
+                    if let countdown = monitor.simulationCountdown {
+                        Button("Cancel Test (\(countdown)s)") {
+                            monitor.cancelSimulatedFocusSteal()
+                        }
+                        .buttonStyle(PlovrenButtonStyle())
+                    } else {
+                        Button("Simulate Focus-Steal Test (5s)") {
+                            monitor.scheduleSimulatedFocusSteal(delaySeconds: 5)
+                        }
+                        .buttonStyle(PlovrenButtonStyle())
+                        .disabled(!monitor.hasAccessibilityPermission)
+                    }
+                }
+
+                if let countdown = monitor.simulationCountdown {
+                    Text("Switch to Notes or TextEdit and click inside a textbox now — Calculator will steal focus in \(countdown)s...")
+                        .font(.caption.bold())
+                        .foregroundStyle(.orange)
+                }
+
+                if let outcome = monitor.lastFocusStealOutcome {
+                    Divider()
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text("Last Intercepted Focus Steal")
+                                .font(.subheadline.bold())
+                            Spacer()
+                            Button("Clear") {
+                                monitor.clearLastFocusStealOutcome()
+                            }
+                            .buttonStyle(PlovrenButtonStyle())
+                        }
+                        Text("Action: \(outcome.minimizeAction.displayName)")
+                            .font(.callout.bold())
+                        Text("Focus-stealing app (App X): \(outcome.event.sourceAppBundleID)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Text("Protected textbox app (App Y): \(outcome.event.targetAppBundleID) (\(outcome.event.targetRole))")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
             .padding(6)

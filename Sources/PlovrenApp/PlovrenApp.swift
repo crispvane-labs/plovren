@@ -85,7 +85,15 @@ struct PlovrenMainApp: App {
                         .foregroundStyle(.secondary)
                 }
 
+                Text("Auto-Minimise: \(monitor.isProtectionArmed ? "Armed" : "Paused")")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
                 Divider()
+
+                Button(monitor.isProtectionArmed ? "Pause Protection" : "Arm Protection") {
+                    monitor.isProtectionArmed.toggle()
+                }
 
                 Button("Open Plovren Dashboard") {
                     openWindow(id: "main-dashboard")
