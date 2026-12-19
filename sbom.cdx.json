@@ -1,0 +1,41 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-12-19T06:20:00Z",
+    "component": {
+      "type": "application",
+      "name": "Plovren",
+      "version": "0.1.0",
+      "purl": "pkg:swift/com.crispvanelabs/plovren@0.1.0",
+      "description": "Local-first, zero-PII macOS anti-typejacking focus-guard and accidental authorisation blocker.",
+      "supplier": {
+        "name": "CrispVane Labs",
+        "url": [
+          "https://crispvanelabs.com/plovren"
+        ]
+      }
+    }
+  },
+  "components": [
+    {
+      "type": "library",
+      "name": "PlovrenCore",
+      "version": "0.1.0",
+      "description": "Platform-independent Swift 6 focus-guard core, policy engine, Anti-DoS guard, hash-chained audit store, and Boolean search engine."
+    },
+    {
+      "type": "library",
+      "name": "PlovrenMacOS",
+      "version": "0.1.0",
+      "description": "macOS Accessibility, CGEventTap keyboard gate, intentional-switch observer, and programmatic window minimiser."
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "pkg:swift/com.crispvanelabs/plovren@0.1.0",
+      "dependsOn": []
+    }
+  ]
+}
