@@ -123,4 +123,12 @@ final class ActiveTextboxFeatureTests: XCTestCase {
         XCTAssertEqual(PlovrenConfiguration(lockDurationSeconds: 0).lockDurationSeconds, 1)
         XCTAssertEqual(PlovrenConfiguration(lockDurationSeconds: 999).lockDurationSeconds, 120)
     }
+
+    func testAppearanceModeIncludesAutoAndCyclesCleanly() {
+        XCTAssertEqual(AppAppearanceMode.allCases, [.auto, .light, .dark])
+        XCTAssertEqual(AppAppearanceMode.auto.displayName, "Auto mode")
+        XCTAssertEqual(AppAppearanceMode.auto.nextCycledMode(), .light)
+        XCTAssertEqual(AppAppearanceMode.light.nextCycledMode(), .dark)
+        XCTAssertEqual(AppAppearanceMode.dark.nextCycledMode(), .auto)
+    }
 }

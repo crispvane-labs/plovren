@@ -3,10 +3,11 @@ import AppKit
 import Foundation
 import PlovrenCore
 
-/// macOS Accessibility monitor for Features 1 & 2:
-/// - Feature 1: Detects active editable textboxes without reading text or window titles.
-/// - Feature 2: Detects unexpected focus steals (suppressing intentional user switches <= 500ms)
-///   and immediately minimises the originating App Y window (or hides it if Full-Screen).
+/// macOS Accessibility monitor for Plovren:
+/// - Detects active editable textboxes without reading text or window titles.
+/// - Detects unexpected focus steals (suppressing intentional user switches <= 500ms).
+/// - Executes PolicyEngine (V2 auto-minimise + configurable keyboard block, V1 focus restore + banner,
+///   Allowlist, and Anti-DoS 3-in-2-min auto-quarantine).
 @MainActor
 public final class AccessibilityTextMonitor: ObservableObject {
     @Published public private(set) var status: GuardStatus = .permissionRequired
@@ -30,17 +31,11 @@ public final class AccessibilityTextMonitor: ObservableObject {
     @Published public private(set) var perAppOverrides: [String: AppPolicyOverride] = [:]
     @Published public private(set) var quarantinedBundleIDs: [String] = []
     @Published public private(set) var activeV1BannerMessage: String?
-    @Published public private(set) var auditRecords: [AuditRecord] = []
-    @Published public private(set) var auditChainVerification: AuditChainVerification = .valid(count: 0)
 
     private var tracker = ActiveTextboxTracker(hasAccessibilityPermission: false)
     private var focusStealDetector = FocusStealDetector()
     private var policyEngine = PolicyEngine()
-    private let auditStore: HashChainAuditStore
     private let keyboardGate = KeyboardGate()
-    private var activeLockStartedAt: Date?
-    private var activeLockEvent: FocusStealEvent?
-    private var activeLockMinimizeAction: WindowMinimizeAction?
     private var intentionalSwitchObserver: IntentionalSwitchObserver?
     private var lastObservedFrontmostPID: pid_t?
     private var workspaceObserver: NSObjectProtocol?
@@ -66,9 +61,6 @@ public final class AccessibilityTextMonitor: ObservableObject {
         }
         self.perAppOverrides = loadedOverrides
         self.policyEngine = PolicyEngine(defaultMode: mode, perAppOverrides: loadedOverrides)
-        self.auditStore = HashChainAuditStore(fileURL: HashChainAuditStore.defaultStorageURL())
-        self.auditRecords = auditStore.allRecords().reversed()
-        self.auditChainVerification = auditStore.verifyChain()
     }
 
     isolated deinit {
@@ -141,14 +133,12 @@ public final class AccessibilityTextMonitor: ObservableObject {
         detachAXObserver()
     }
 
-    /// Prompts macOS to show the Accessibility permission dialog for Plovren.
     public func requestAccessibilityPermission() {
         let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
         _ = AXIsProcessTrustedWithOptions(options)
         refreshPermissionAndState()
     }
 
-    /// Opens macOS System Settings directly to Privacy & Security -> Accessibility.
     public func openAccessibilitySettings() {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
             NSWorkspace.shared.open(url)
@@ -178,19 +168,6 @@ public final class AccessibilityTextMonitor: ObservableObject {
         syncPolicyState()
     }
 
-    public func refreshAuditState() {
-        auditRecords = auditStore.allRecords().reversed()
-        auditChainVerification = auditStore.verifyChain()
-    }
-
-    public func exportSignedAuditJSON(filteredRecords: [AuditRecord]? = nil) throws -> SignedAuditExport {
-        try auditStore.exportSignedJSON(records: filteredRecords?.reversed())
-    }
-
-    public func exportSignedAuditCSV(filteredRecords: [AuditRecord]? = nil) throws -> SignedAuditExport {
-        try auditStore.exportSignedCSV(records: filteredRecords?.reversed())
-    }
-
     private func syncPolicyState() {
         perAppOverrides = policyEngine.perAppOverrides
         quarantinedBundleIDs = policyEngine.dosGuard.quarantinedBundleIDs.sorted()
@@ -199,42 +176,16 @@ public final class AccessibilityTextMonitor: ObservableObject {
         }
     }
 
-    /// Immediately releases the keyboard block, records the completed V2 forensic audit entry, and clears countdown state.
-    public func unlockKeyboardNow(earlyUnlocked: Bool = true) {
+    /// Immediately releases the keyboard block and clears the countdown state.
+    public func unlockKeyboardNow() {
         lockCountdownTimer?.invalidate()
         lockCountdownTimer = nil
         lockExpiresAt = nil
-        let blockedCount = keyboardGate.disengage()
-
-        if let event = activeLockEvent {
-            let elapsedMs: Int
-            if let startedAt = activeLockStartedAt {
-                elapsedMs = max(0, Int(Date().timeIntervalSince(startedAt) * 1000.0))
-            } else {
-                elapsedMs = 0
-            }
-            auditStore.append(
-                timestamp: event.timestampUTC,
-                sourceBundleID: event.sourceAppBundleID,
-                targetBundleID: event.targetAppBundleID,
-                mode: .v2MinimizeAndLock,
-                action: .v2MinimizeAndLock,
-                windowAction: activeLockMinimizeAction,
-                blockedKeyCount: blockedCount,
-                lockDurationMs: elapsedMs,
-                earlyUnlocked: earlyUnlocked
-            )
-            refreshAuditState()
-        }
-
-        activeLockStartedAt = nil
-        activeLockEvent = nil
-        activeLockMinimizeAction = nil
+        _ = keyboardGate.disengage()
         keyboardLockState = .unlocked
         keyboardGateError = nil
     }
 
-    /// Starts the global keyboard block for `lockDurationSeconds` alongside window minimisation.
     private func engageKeyboardLock(event: FocusStealEvent, minimizeAction: WindowMinimizeAction) {
         let totalSeconds = min(
             max(lockDurationSeconds, PlovrenConfiguration.minLockDurationSeconds),
@@ -249,12 +200,8 @@ public final class AccessibilityTextMonitor: ObservableObject {
         }
 
         lockCountdownTimer?.invalidate()
-        let now = Date()
-        let expiresAt = now.addingTimeInterval(TimeInterval(totalSeconds))
+        let expiresAt = Date().addingTimeInterval(TimeInterval(totalSeconds))
         lockExpiresAt = expiresAt
-        activeLockStartedAt = now
-        activeLockEvent = event
-        activeLockMinimizeAction = minimizeAction
 
         keyboardLockState = .locked(
             remainingSeconds: totalSeconds,
@@ -281,7 +228,7 @@ public final class AccessibilityTextMonitor: ObservableObject {
 
         let remainingDouble = expiresAt.timeIntervalSinceNow
         if remainingDouble <= 0 {
-            unlockKeyboardNow(earlyUnlocked: false)
+            unlockKeyboardNow()
             return
         }
 
@@ -297,8 +244,6 @@ public final class AccessibilityTextMonitor: ObservableObject {
         )
     }
 
-    /// Schedules a harmless simulated focus steal by activating macOS Calculator after `delaySeconds`,
-    /// allowing the user to switch to Notes/TextEdit and verify auto-minimise end-to-end.
     public func scheduleSimulatedFocusSteal(delaySeconds: Int = 5) {
         simulationTimer?.invalidate()
         simulationCountdown = max(1, delaySeconds)
@@ -385,7 +330,6 @@ public final class AccessibilityTextMonitor: ObservableObject {
             case .allowlistedIgnored:
                 break
             case .v2MinimizeAndLock:
-                // Engage keyboard gate immediately so zero in-flight keystrokes slip through while minimising App Y
                 _ = keyboardGate.engage()
                 let minimizeAction = WindowMinimizer.minimizeOrHide(pid: stealEvent.targetAppPID)
                 lastFocusStealOutcome = FocusStealOutcome(
@@ -401,18 +345,6 @@ public final class AccessibilityTextMonitor: ObservableObject {
                     minimizeAction: .minimizedWindow,
                     resolvedAction: .v1DeferredBanner
                 )
-                auditStore.append(
-                    timestamp: stealEvent.timestampUTC,
-                    sourceBundleID: stealEvent.sourceAppBundleID,
-                    targetBundleID: stealEvent.targetAppBundleID,
-                    mode: .v1DeferredBanner,
-                    action: .v1DeferredBanner,
-                    windowAction: nil,
-                    blockedKeyCount: 0,
-                    lockDurationMs: 0,
-                    earlyUnlocked: false
-                )
-                refreshAuditState()
                 activeV1BannerMessage = "V1 Focus Lock: Restored focus to \(stealEvent.targetAppBundleID) after \(stealEvent.sourceAppBundleID) tried to steal focus."
             case .antiDoSQuarantined:
                 restoreFocusToApp(pid: stealEvent.targetAppPID)
@@ -421,18 +353,6 @@ public final class AccessibilityTextMonitor: ObservableObject {
                     minimizeAction: .minimizedWindow,
                     resolvedAction: .antiDoSQuarantined
                 )
-                auditStore.append(
-                    timestamp: stealEvent.timestampUTC,
-                    sourceBundleID: stealEvent.sourceAppBundleID,
-                    targetBundleID: stealEvent.targetAppBundleID,
-                    mode: .v1DeferredBanner,
-                    action: .antiDoSQuarantined,
-                    windowAction: nil,
-                    blockedKeyCount: 0,
-                    lockDurationMs: 0,
-                    earlyUnlocked: false
-                )
-                refreshAuditState()
                 activeV1BannerMessage = "Anti-DoS Quarantine: \(stealEvent.sourceAppBundleID) triggered 3+ focus steals in 2 minutes and was downgraded to silent V1 deferral."
             }
         }

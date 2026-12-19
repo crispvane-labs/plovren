@@ -8,6 +8,18 @@ final class PlovrenAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
+        applyBundleAppIcon()
+        // Sort top-level menu bar headers alphabetically after SwiftUI builds the menu bar.
+        DispatchQueue.main.async {
+            Self.sortMenuBarHeadersAlphabetically()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            Self.sortMenuBarHeadersAlphabetically()
+        }
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        Self.sortMenuBarHeadersAlphabetically()
     }
 
     /// Ensures closing the main window via red X / Cmd+W cleanly reopens from the Dock ("Invisible Window" check).
@@ -16,6 +28,37 @@ final class PlovrenAppDelegate: NSObject, NSApplicationDelegate {
             onReopenMainWindow?()
         }
         return true
+    }
+
+    @MainActor
+    private func applyBundleAppIcon() {
+        if let iconURL = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+           let iconImage = NSImage(contentsOf: iconURL) {
+            NSApp.applicationIconImage = iconImage
+        }
+    }
+
+    /// Sorts all menu bar header buttons alphabetically after the OS-mandatory Application menu (index 0).
+    /// Example order: Plovren | Edit | File | Help | Settings | View | Window
+    @MainActor
+    static func sortMenuBarHeadersAlphabetically() {
+        guard let mainMenu = NSApp.mainMenu, mainMenu.items.count > 2 else {
+            return
+        }
+        let appMenuItem = mainMenu.items[0]
+        let remaining = Array(mainMenu.items.dropFirst())
+        let sorted = remaining.sorted {
+            $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
+        }
+
+        let alreadySorted = zip(remaining, sorted).allSatisfy { $0 === $1 }
+        guard !alreadySorted else { return }
+
+        mainMenu.removeAllItems()
+        mainMenu.addItem(appMenuItem)
+        for item in sorted {
+            mainMenu.addItem(item)
+        }
     }
 }
 
@@ -26,12 +69,13 @@ struct PlovrenMainApp: App {
     @StateObject private var appState = PlovrenAppState()
     @State private var hudController = LockoutHUDController()
     @State private var v1BannerController = V1BannerController()
+    @State private var helpWindowController = HelpDocumentWindowController()
     @Environment(\.openWindow) private var openWindow
 
     var body: some Scene {
-        WindowGroup("Plovren", id: "main-dashboard") {
+        Window("Plovren", id: "main-dashboard") {
             DashboardView(monitor: monitor, appState: appState)
-                .preferredColorScheme(appState.isDarkMode ? .dark : .light)
+                .preferredColorScheme(appState.preferredSwiftUIColorScheme)
                 .onAppear {
                     appState.applyAppearance()
                     monitor.lockDurationSeconds = appState.configuration.lockDurationSeconds
@@ -41,46 +85,57 @@ struct PlovrenMainApp: App {
                         openWindow(id: "main-dashboard")
                         NSApp.activate(ignoringOtherApps: true)
                     }
+                    PlovrenAppDelegate.sortMenuBarHeadersAlphabetically()
+                }
+                .onChange(of: appState.appearanceMode) { _, _ in
+                    helpWindowController.updateAppearance(appState.nsAppearance)
                 }
         }
         .commands {
             // macOS About placement: under the Plovren app menu (not under Help)
             CommandGroup(replacing: .appInfo) {
                 Button("About Plovren") {
-                    openMainDashboardAndShow(.aboutPlovren)
+                    helpWindowController.show(topic: .aboutPlovren, appState: appState)
                 }
             }
 
-            // Single Settings menu on the same menu bar row as Help, with Switch Light/Dark modes nested under Settings
+            // Single Settings menu with Switch Light/Dark modes including Auto mode
             CommandMenu("Settings") {
-                Button("Switch Light/Dark modes") {
-                    appState.toggleAppearance()
+                Menu("Switch Light/Dark modes") {
+                    Button(appState.appearanceMode == .auto ? "✓ Auto mode" : "Auto mode") {
+                        appState.appearanceMode = .auto
+                    }
+                    Button(appState.appearanceMode == .light ? "✓ Light mode" : "Light mode") {
+                        appState.appearanceMode = .light
+                    }
+                    Button(appState.appearanceMode == .dark ? "✓ Dark mode" : "Dark mode") {
+                        appState.appearanceMode = .dark
+                    }
+                }
+                Button("Cycle Appearance Mode") {
+                    appState.cycleAppearanceMode()
                 }
                 .keyboardShortcut("t", modifiers: [.command, .shift])
             }
 
-            // Standardised Help menu (macOS pins Search Help at top; items below sorted alphabetically; no About)
+            // Standardised Help menu (macOS pins Search at top; items below sorted alphabetically;
+            // no About, no Insert Search Operator, no Search Operator & Command Reference;
+            // clicking any item opens ONLY its dedicated Help window—never a new main Plovren window)
             CommandGroup(replacing: .help) {
                 Button("Features and Usage guide") {
-                    openMainDashboardAndShow(.featuresAndUsage)
-                }
-                Button("Insert Search Operator") {
-                    openMainDashboardAndShow(.insertSearchOperator)
+                    helpWindowController.show(topic: .featuresAndUsage, appState: appState)
                 }
                 Button("Legal & Licenses") {
-                    openMainDashboardAndShow(.legalAndLicenses)
+                    helpWindowController.show(topic: .legalAndLicenses, appState: appState)
                 }
                 Button("Privacy & Security") {
-                    openMainDashboardAndShow(.privacyAndSecurity)
+                    helpWindowController.show(topic: .privacyAndSecurity, appState: appState)
                 }
                 Button("Report a Concern") {
-                    openMainDashboardAndShow(.reportAConcern)
-                }
-                Button("Search Operator & Command Reference") {
-                    openMainDashboardAndShow(.searchOperatorReference)
+                    helpWindowController.show(topic: .reportAConcern, appState: appState)
                 }
                 Button("Third Party Notices & Consent") {
-                    openMainDashboardAndShow(.thirdPartyNotices)
+                    helpWindowController.show(topic: .thirdPartyNotices, appState: appState)
                 }
             }
         }
@@ -102,12 +157,10 @@ struct PlovrenMainApp: App {
                 if case let .textboxActive(appBundleID, role) = monitor.status {
                     Text("\(appBundleID) (\(role))")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
                 }
 
                 Text("Auto-Minimise & Block: \(monitor.isProtectionArmed ? "Armed" : "Paused")")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
 
                 Divider()
 
@@ -126,8 +179,16 @@ struct PlovrenMainApp: App {
                     }
                 }
 
-                Button("Switch Light/Dark modes") {
-                    appState.toggleAppearance()
+                Menu("Switch Light/Dark modes") {
+                    Button(appState.appearanceMode == .auto ? "✓ Auto mode" : "Auto mode") {
+                        appState.appearanceMode = .auto
+                    }
+                    Button(appState.appearanceMode == .light ? "✓ Light mode" : "Light mode") {
+                        appState.appearanceMode = .light
+                    }
+                    Button(appState.appearanceMode == .dark ? "✓ Dark mode" : "Dark mode") {
+                        appState.appearanceMode = .dark
+                    }
                 }
 
                 Divider()
@@ -150,11 +211,5 @@ struct PlovrenMainApp: App {
             }
         }
         .menuBarExtraStyle(.menu)
-    }
-
-    private func openMainDashboardAndShow(_ topic: HelpDocumentTopic) {
-        openWindow(id: "main-dashboard")
-        NSApp.activate(ignoringOtherApps: true)
-        appState.activeHelpTopic = topic
     }
 }

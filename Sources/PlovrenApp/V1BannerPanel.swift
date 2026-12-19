@@ -5,7 +5,7 @@ import PlovrenMacOS
 import SwiftUI
 
 /// Non-activating top-right notification banner for V1 Focus-Lock and Anti-DoS Quarantine alerts.
-/// Never steals focus from App Y; auto-dismisses after 6 seconds or via mouse click.
+/// Enforces pure monochrome window/text contrast (Light = white bg + black text; Dark = black bg + white text).
 @MainActor
 final class V1BannerController {
     private var panel: NSPanel?
@@ -16,14 +16,14 @@ final class V1BannerController {
         guard cancellables.isEmpty else { return }
 
         monitor.$activeV1BannerMessage
-            .combineLatest(appState.$isDarkMode)
+            .combineLatest(appState.$appearanceMode.removeDuplicates())
             .receive(on: DispatchQueue.main)
-            .sink { [weak self, weak monitor] message, isDarkMode in
+            .sink { [weak self, weak monitor] message, _ in
                 guard let self, let monitor else { return }
                 if let message {
                     self.show(
                         message: message,
-                        isDarkMode: isDarkMode,
+                        appState: appState,
                         onDismiss: { monitor.dismissV1Banner() }
                     )
                 } else {
@@ -33,7 +33,7 @@ final class V1BannerController {
             .store(in: &cancellables)
     }
 
-    private func show(message: String, isDarkMode: Bool, onDismiss: @escaping @MainActor () -> Void) {
+    private func show(message: String, appState: PlovrenAppState, onDismiss: @escaping @MainActor () -> Void) {
         dismissTimer?.invalidate()
 
         if panel == nil {
@@ -56,11 +56,11 @@ final class V1BannerController {
         }
 
         guard let panel else { return }
-        panel.appearance = NSAppearance(named: isDarkMode ? .darkAqua : .aqua)
+        panel.appearance = appState.nsAppearance
         panel.contentView = NSHostingView(
             rootView: V1BannerContentView(
                 message: message,
-                isDarkMode: isDarkMode,
+                appState: appState,
                 onDismiss: onDismiss
             )
         )
@@ -93,22 +93,29 @@ final class V1BannerController {
 
 private struct V1BannerContentView: View {
     let message: String
-    let isDarkMode: Bool
+    @ObservedObject var appState: PlovrenAppState
     let onDismiss: () -> Void
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
+        let isDark = appState.isEffectiveDark(colorScheme: colorScheme)
+        let bgColor = isDark ? Color.black : Color.white
+        let fgColor = isDark ? Color.white : Color.black
+
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Image(systemName: "shield.checkered")
                     .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(fgColor)
                 Text("Plovren Focus Guard")
                     .font(.headline.bold())
+                    .foregroundStyle(fgColor)
                 Spacer()
             }
 
             Text(message)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(fgColor)
                 .fixedSize(horizontal: false, vertical: true)
 
             HStack {
@@ -123,12 +130,12 @@ private struct V1BannerContentView: View {
         .frame(width: 350)
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(isDarkMode ? Color(nsColor: .windowBackgroundColor) : Color(nsColor: .controlBackgroundColor))
+                .fill(bgColor)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(Color.secondary.opacity(0.45), lineWidth: 1)
+                .strokeBorder(fgColor.opacity(0.45), lineWidth: 1)
         )
-        .preferredColorScheme(isDarkMode ? .dark : .light)
+        .preferredColorScheme(appState.preferredSwiftUIColorScheme)
     }
 }

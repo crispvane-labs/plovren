@@ -1,5 +1,34 @@
 import Foundation
 
+/// User-selectable appearance mode supporting system Auto, Light, and Dark modes.
+public enum AppAppearanceMode: String, Codable, CaseIterable, Sendable {
+    case auto
+    case light
+    case dark
+
+    public var displayName: String {
+        switch self {
+        case .auto:
+            return "Auto mode"
+        case .light:
+            return "Light mode"
+        case .dark:
+            return "Dark mode"
+        }
+    }
+
+    public func nextCycledMode() -> AppAppearanceMode {
+        switch self {
+        case .auto:
+            return .light
+        case .light:
+            return .dark
+        case .dark:
+            return .auto
+        }
+    }
+}
+
 /// Operating mode for Plovren's focus-steal defense.
 public enum ProtectionMode: String, Codable, CaseIterable, Sendable {
     case v2MinimizeAndLock

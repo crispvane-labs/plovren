@@ -32,7 +32,8 @@ let package = Package(
             name: "PlovrenApp",
             dependencies: ["PlovrenCore", "PlovrenMacOS"],
             resources: [
-                .copy("Resources/PrivacyInfo.xcprivacy")
+                .copy("Resources/PrivacyInfo.xcprivacy"),
+                .copy("Resources/AppIcon.icns")
             ]
         ),
         .testTarget(

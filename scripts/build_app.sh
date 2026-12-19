@@ -26,6 +26,7 @@ mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 cp "$BIN_PATH" "$MACOS_DIR/PlovrenApp"
 chmod +x "$MACOS_DIR/PlovrenApp"
 cp "Sources/PlovrenApp/Resources/PrivacyInfo.xcprivacy" "$RESOURCES_DIR/PrivacyInfo.xcprivacy"
+cp "Sources/PlovrenApp/Resources/AppIcon.icns" "$RESOURCES_DIR/AppIcon.icns"
 
 cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -38,6 +39,8 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
     <string>Plovren</string>
     <key>CFBundleExecutable</key>
     <string>PlovrenApp</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
     <string>com.crispvanelabs.plovren</string>
     <key>CFBundleInfoDictionaryVersion</key>

@@ -5,30 +5,27 @@ import PlovrenMacOS
 import SwiftUI
 
 /// Non-activating floating top-right Countdown HUD displayed during an active keyboard lock.
-/// Uses `.nonactivatingPanel` so it never steals focus and provides a large mouse-click
-/// "Unlock Keyboard Now" button using monochrome 4-rounded-corner contrast.
+/// Enforces pure monochrome window/text contrast (Light = white bg + black text; Dark = black bg + white text).
 @MainActor
 final class LockoutHUDController {
     private var panel: NSPanel?
-    private var lastAppliedDarkMode: Bool?
+    private var lastAppliedAppearanceMode: AppAppearanceMode?
     private var cancellables = Set<AnyCancellable>()
 
-    /// Binds to `monitor` and `appState` for the entire app lifetime so the HUD displays
-    /// reliably even when the main Dashboard window is closed.
     func bind(to monitor: AccessibilityTextMonitor, appState: PlovrenAppState) {
         guard cancellables.isEmpty else { return }
 
         monitor.$keyboardLockState
             .map(\.isLocked)
             .removeDuplicates()
-            .combineLatest(appState.$isDarkMode.removeDuplicates())
+            .combineLatest(appState.$appearanceMode.removeDuplicates())
             .receive(on: DispatchQueue.main)
-            .sink { [weak self, weak monitor] isLocked, isDarkMode in
+            .sink { [weak self, weak monitor] isLocked, _ in
                 guard let self, let monitor else { return }
                 if isLocked {
                     self.showOrUpdate(
                         monitor: monitor,
-                        isDarkMode: isDarkMode,
+                        appState: appState,
                         onUnlock: { monitor.unlockKeyboardNow() }
                     )
                 } else {
@@ -40,7 +37,7 @@ final class LockoutHUDController {
 
     func showOrUpdate(
         monitor: AccessibilityTextMonitor,
-        isDarkMode: Bool,
+        appState: PlovrenAppState,
         onUnlock: @escaping () -> Void
     ) {
         let needsCreate = (panel == nil)
@@ -65,15 +62,15 @@ final class LockoutHUDController {
         }
 
         guard let panel else { return }
-        if needsCreate || lastAppliedDarkMode != isDarkMode {
-            panel.appearance = NSAppearance(named: isDarkMode ? .darkAqua : .aqua)
+        if needsCreate || lastAppliedAppearanceMode != appState.appearanceMode {
+            panel.appearance = appState.nsAppearance
             let hudView = LockoutHUDContentView(
                 monitor: monitor,
-                isDarkMode: isDarkMode,
+                appState: appState,
                 onUnlock: onUnlock
             )
             panel.contentView = NSHostingView(rootView: hudView)
-            lastAppliedDarkMode = isDarkMode
+            lastAppliedAppearanceMode = appState.appearanceMode
         }
 
         positionTopRight(panel)
@@ -96,10 +93,15 @@ final class LockoutHUDController {
 
 private struct LockoutHUDContentView: View {
     @ObservedObject var monitor: AccessibilityTextMonitor
-    let isDarkMode: Bool
+    @ObservedObject var appState: PlovrenAppState
     let onUnlock: () -> Void
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
+        let isDark = appState.isEffectiveDark(colorScheme: colorScheme)
+        let bgColor = isDark ? Color.black : Color.white
+        let fgColor = isDark ? Color.white : Color.black
+
         Group {
             if case let .locked(remaining, total, blockedCount, sourceApp, targetApp, minimizeAction) = monitor.keyboardLockState {
                 VStack(alignment: .leading, spacing: 10) {
@@ -112,17 +114,18 @@ private struct LockoutHUDContentView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Keyboard Blocked (\(remaining)s)")
                                 .font(.headline.bold())
+                                .foregroundStyle(fgColor)
                                 .accessibilityLabel("Keyboard blocked, \(remaining) seconds remaining")
                             Text("Blocked keystrokes: \(blockedCount) • Timer: \(total)s")
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(fgColor)
                         }
                         Spacer()
                     }
 
                     Text("\(minimizeAction.displayName) (\(targetApp)) after unexpected focus steal by \(sourceApp).")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(fgColor)
                         .fixedSize(horizontal: false, vertical: true)
 
                     HStack {
@@ -140,14 +143,14 @@ private struct LockoutHUDContentView: View {
                 .frame(width: 350)
                 .background(
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(isDarkMode ? Color(nsColor: .windowBackgroundColor) : Color(nsColor: .controlBackgroundColor))
+                        .fill(bgColor)
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(Color.orange.opacity(0.6), lineWidth: 1.5)
+                        .strokeBorder(Color.orange.opacity(0.75), lineWidth: 1.5)
                 )
             }
         }
-        .preferredColorScheme(isDarkMode ? .dark : .light)
+        .preferredColorScheme(appState.preferredSwiftUIColorScheme)
     }
 }

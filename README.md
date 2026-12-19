@@ -10,7 +10,7 @@ When your text cursor is blinking inside an active editable textbox (`App Y`) an
 2. **Live Menu Bar Countdown & Top-Right HUD:** Displays a live `Locked Xs` countdown in the macOS menu bar alongside a non-activating floating top-right HUD with a mouse-only **Unlock Keyboard Now** button.
 3. **Programmatic Auto-Minimise of App Y:** Simultaneously minimises the originating textbox window (`kAXMinimizedAttribute = true`, falling back to `NSRunningApplication.hide()` if App Y is in macOS Full-Screen mode) with zero data loss.
 4. **Anti-DoS Circuit Breaker & Per-App Policies:** Auto-quarantines repeat focus-stealers (`>= 3` triggers within 2 minutes) into silent V1 deferral, and supports global or per-app V2, V1, and Allowlist overrides.
-5. **Zero-PII Forensic Audit Log & Boolean Search:** Records local SHA-256 hash-chained anti-scapegoat proof (never logging typed text or window titles), searchable via Tockslip/Sheafmark-aligned Boolean & field operators and exportable as Ed25519-signed JSON or CSV.
+5. **High-Contrast Monochrome UI & Auto/Light/Dark Modes:** Supports `Auto mode`, `Light mode` (pure white backgrounds + pure black text), and `Dark mode` (pure black backgrounds + pure white text), with alphabetically sorted macOS menu bar headers.
 
 ## Documentation & Support
 
