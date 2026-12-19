@@ -9,7 +9,16 @@ final class PlovrenAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         applyBundleAppIcon()
-        // Sort top-level menu bar headers alphabetically after SwiftUI builds the menu bar.
+        // Sort top-level menu bar headers alphabetically after SwiftUI builds or refreshes the menu bar.
+        NotificationCenter.default.addObserver(
+            forName: NSMenu.didBeginTrackingNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            Task { @MainActor in
+                Self.sortMenuBarHeadersAlphabetically()
+            }
+        }
         DispatchQueue.main.async {
             Self.sortMenuBarHeadersAlphabetically()
         }
@@ -112,10 +121,6 @@ struct PlovrenMainApp: App {
                         appState.appearanceMode = .dark
                     }
                 }
-                Button("Cycle Appearance Mode") {
-                    appState.cycleAppearanceMode()
-                }
-                .keyboardShortcut("t", modifiers: [.command, .shift])
             }
 
             // Standardised Help menu (macOS pins Search at top; items below sorted alphabetically;

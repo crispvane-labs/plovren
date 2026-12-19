@@ -142,6 +142,7 @@ struct DashboardView: View {
     @State private var policyBundleInput: String = ""
     @State private var selectedPolicyOverride: AppPolicyOverride = .allowlisted
     @State private var policyValidationError: String?
+    @State private var activeActionButtonID: String?
 
     private var isDark: Bool {
         appState.isEffectiveDark(colorScheme: colorScheme)
@@ -212,15 +213,6 @@ struct DashboardView: View {
             }
 
             Spacer()
-
-            Picker("Appearance", selection: $appState.appearanceMode) {
-                ForEach(AppAppearanceMode.allCases, id: \.self) { mode in
-                    Text(mode.displayName).tag(mode)
-                }
-            }
-            .pickerStyle(.menu)
-            .frame(width: 135)
-            .accessibilityLabel("Switch Light, Dark, or Auto appearance mode")
         }
     }
 
@@ -272,9 +264,10 @@ struct DashboardView: View {
 
             HStack(spacing: 10) {
                 Button("Refresh Status Now") {
+                    activeActionButtonID = "refreshStatus"
                     monitor.refreshPermissionAndState()
                 }
-                .buttonStyle(PlovrenButtonStyle())
+                .buttonStyle(PlovrenButtonStyle(isActive: activeActionButtonID == "refreshStatus"))
             }
             .padding(.top, 4)
         }
@@ -290,14 +283,16 @@ struct DashboardView: View {
                 .foregroundStyle(primaryText)
             HStack(spacing: 10) {
                 Button("Prompt for Accessibility Access") {
+                    activeActionButtonID = "promptAccessibility"
                     monitor.requestAccessibilityPermission()
                 }
-                .buttonStyle(PlovrenButtonStyle())
+                .buttonStyle(PlovrenButtonStyle(isActive: activeActionButtonID == "promptAccessibility"))
 
                 Button("Open Accessibility Settings") {
+                    activeActionButtonID = "openAccessibility"
                     monitor.openAccessibilitySettings()
                 }
-                .buttonStyle(PlovrenButtonStyle())
+                .buttonStyle(PlovrenButtonStyle(isActive: activeActionButtonID == "openAccessibility"))
             }
         }
     }
@@ -328,20 +323,23 @@ struct DashboardView: View {
 
             HStack(spacing: 10) {
                 Button(monitor.isProtectionArmed ? "Pause Protection" : "Arm Protection") {
+                    activeActionButtonID = "toggleProtection"
                     monitor.isProtectionArmed.toggle()
                 }
-                .buttonStyle(PlovrenButtonStyle())
+                .buttonStyle(PlovrenButtonStyle(isActive: monitor.isProtectionArmed))
 
                 if let countdown = monitor.simulationCountdown {
                     Button("Cancel Test (\(countdown)s)") {
+                        activeActionButtonID = "cancelTest"
                         monitor.cancelSimulatedFocusSteal()
                     }
-                    .buttonStyle(PlovrenButtonStyle())
+                    .buttonStyle(PlovrenButtonStyle(isActive: true))
                 } else {
                     Button("Simulate Focus-Steal Test (5s)") {
+                        activeActionButtonID = "simulateTest"
                         monitor.scheduleSimulatedFocusSteal(delaySeconds: 5)
                     }
-                    .buttonStyle(PlovrenButtonStyle())
+                    .buttonStyle(PlovrenButtonStyle(isActive: activeActionButtonID == "simulateTest"))
                     .disabled(!monitor.hasAccessibilityPermission)
                 }
             }
@@ -439,9 +437,10 @@ struct DashboardView: View {
                 .frame(width: 210)
 
                 Button("Add Rule") {
+                    activeActionButtonID = "addRule"
                     addAppPolicyRule()
                 }
-                .buttonStyle(PlovrenButtonStyle())
+                .buttonStyle(PlovrenButtonStyle(isActive: activeActionButtonID == "addRule"))
             }
 
             if let policyError = policyValidationError {
@@ -518,15 +517,17 @@ struct DashboardView: View {
                     .accessibilityLabel("Keyboard block duration in seconds")
 
                 Button("Save Duration") {
+                    activeActionButtonID = "saveDuration"
                     saveDuration()
                 }
-                .buttonStyle(PlovrenButtonStyle())
+                .buttonStyle(PlovrenButtonStyle(isActive: activeActionButtonID == "saveDuration"))
 
                 Button("Reset to 30s") {
+                    activeActionButtonID = "resetDuration"
                     durationInput = "30"
                     saveDuration()
                 }
-                .buttonStyle(PlovrenButtonStyle())
+                .buttonStyle(PlovrenButtonStyle(isActive: activeActionButtonID == "resetDuration"))
             }
 
             if let error = durationValidationError {
