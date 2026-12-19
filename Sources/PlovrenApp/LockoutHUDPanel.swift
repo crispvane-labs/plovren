@@ -43,7 +43,7 @@ final class LockoutHUDController {
         let needsCreate = (panel == nil)
         if panel == nil {
             let newPanel = NSPanel(
-                contentRect: NSRect(x: 0, y: 0, width: 350, height: 196),
+                contentRect: NSRect(x: 0, y: 0, width: 350, height: 236),
                 styleMask: [.nonactivatingPanel, .titled, .fullSizeContentView],
                 backing: .buffered,
                 defer: false
@@ -99,8 +99,8 @@ private struct LockoutHUDContentView: View {
 
     var body: some View {
         let isDark = appState.isEffectiveDark(colorScheme: colorScheme)
-        let bgColor = isDark ? Color.black : Color.white
-        let fgColor = isDark ? Color.white : Color.black
+        let bgColor = PlovrenTheme.background(isDark: isDark)
+        let fgColor = PlovrenTheme.foreground(isDark: isDark)
 
         Group {
             if case let .locked(remaining, total, blockedCount, sourceApp, targetApp, minimizeAction) = monitor.keyboardLockState {
@@ -108,7 +108,7 @@ private struct LockoutHUDContentView: View {
                     HStack(spacing: 10) {
                         Image(systemName: "lock.shield.fill")
                             .font(.system(size: 24, weight: .bold))
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(fgColor)
                             .accessibilityHidden(true)
 
                         VStack(alignment: .leading, spacing: 2) {
@@ -123,7 +123,12 @@ private struct LockoutHUDContentView: View {
                         Spacer()
                     }
 
-                    Text("\(minimizeAction.displayName) (\(targetApp)) after unexpected focus steal by \(sourceApp).")
+                    Text("\(minimizeAction.displayName) (\(PolicyEngine.displaySafeBundleID(targetApp))) after unexpected focus steal by \(PolicyEngine.displaySafeBundleID(sourceApp)).")
+                        .font(.caption)
+                        .foregroundStyle(fgColor)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    Text("Use the mouse or VoiceOver to activate the button below. The block also ends on its own when the timer reaches zero.")
                         .font(.caption)
                         .foregroundStyle(fgColor)
                         .fixedSize(horizontal: false, vertical: true)
@@ -147,7 +152,7 @@ private struct LockoutHUDContentView: View {
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(Color.orange.opacity(0.75), lineWidth: 1.5)
+                        .strokeBorder(fgColor, lineWidth: 2)
                 )
             }
         }

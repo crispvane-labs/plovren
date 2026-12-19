@@ -23,6 +23,12 @@ final class PlovrenAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
     private let helpWindowController = HelpDocumentWindowController()
 
     private var mainWindow: NSWindow?
+
+    /// The dashboard window, if it has been created (used by regression tests).
+    var dashboardWindowIfLoaded: NSWindow? { mainWindow }
+
+    /// The Help window, if it has been created (used by regression tests).
+    var helpWindowIfLoaded: NSWindow? { helpWindowController.windowIfLoaded }
     private var statusItem: NSStatusItem?
     private var statusMenu: NSMenu?
 
@@ -49,16 +55,17 @@ final class PlovrenAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
         syncAppearanceAcrossWindowsAndMenus()
     }
 
-    /// Ensures closing the main window via red X / Cmd+W cleanly reopens from the Dock ("Invisible Window" check).
+    /// Ensures closing the main window via red X / Cmd+W cleanly reopens from the Dock ("Invisible Window" check),
+    /// even when the dedicated Help window is currently visible (`hasVisibleWindows == true`).
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !(mainWindow?.isVisible ?? false) && !flag {
+        if !(mainWindow?.isVisible ?? false) {
             openDashboard(nil)
         }
         return true
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        monitor.unlockKeyboardNow()
+        // stopMonitoring() force-releases the keyboard event tap synchronously.
         monitor.stopMonitoring()
     }
 
@@ -85,6 +92,7 @@ final class PlovrenAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
             window.minSize = NSSize(width: 540, height: 480)
             window.isReleasedWhenClosed = false
             window.appearance = appState.nsAppearance
+            PlovrenTheme.applyMonochromeChrome(to: window)
             window.contentView = NSHostingView(
                 rootView: DashboardRootContainer(monitor: monitor, appState: appState)
             )
@@ -100,131 +108,14 @@ final class PlovrenAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
     // Order: Plovren | Edit | File | Help | Settings | View | Window
 
     private func buildMainMenu() {
-        let mainMenu = NSMenu()
+        let built = PlovrenMainMenuBuilder.build(target: self, appearanceMenuDelegate: self)
+        topAutoModeItem = built.autoModeItem
+        topLightModeItem = built.lightModeItem
+        topDarkModeItem = built.darkModeItem
 
-        // 0. Plovren (OS-mandatory Application menu)
-        let appHeader = NSMenuItem(title: "Plovren", action: nil, keyEquivalent: "")
-        let appMenu = NSMenu(title: "Plovren")
-        let aboutItem = NSMenuItem(title: "About Plovren", action: #selector(showAboutPlovren(_:)), keyEquivalent: "")
-        aboutItem.target = self
-        appMenu.addItem(aboutItem)
-        appMenu.addItem(.separator())
-
-        let hideItem = NSMenuItem(title: "Hide Plovren", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
-        appMenu.addItem(hideItem)
-
-        let hideOthersItem = NSMenuItem(title: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
-        hideOthersItem.keyEquivalentModifierMask = [.command, .option]
-        appMenu.addItem(hideOthersItem)
-
-        let showAllItem = NSMenuItem(title: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
-        appMenu.addItem(showAllItem)
-        appMenu.addItem(.separator())
-
-        let quitItem = NSMenuItem(title: "Quit Plovren", action: #selector(quitApp(_:)), keyEquivalent: "q")
-        quitItem.target = self
-        appMenu.addItem(quitItem)
-        appHeader.submenu = appMenu
-
-        // 1. Edit
-        let editHeader = NSMenuItem(title: "Edit", action: nil, keyEquivalent: "")
-        let editMenu = NSMenu(title: "Edit")
-        editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
-        let redoItem = NSMenuItem(title: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
-        redoItem.keyEquivalentModifierMask = [.command, .shift]
-        editMenu.addItem(redoItem)
-        editMenu.addItem(.separator())
-        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
-        editHeader.submenu = editMenu
-
-        // 2. File
-        let fileHeader = NSMenuItem(title: "File", action: nil, keyEquivalent: "")
-        let fileMenu = NSMenu(title: "File")
-        let openDashItem = NSMenuItem(title: "Open Plovren Dashboard", action: #selector(openDashboard(_:)), keyEquivalent: "o")
-        openDashItem.target = self
-        fileMenu.addItem(openDashItem)
-        fileMenu.addItem(.separator())
-        fileMenu.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
-        fileHeader.submenu = fileMenu
-
-        // 3. Help (macOS pins native Search at top via NSApp.helpMenu; items sorted alphabetically; no About)
-        let helpHeader = NSMenuItem(title: "Help", action: nil, keyEquivalent: "")
-        let helpMenu = NSMenu(title: "Help")
-        let helpItems: [(String, Selector)] = [
-            ("Features and Usage guide", #selector(showFeaturesAndUsage(_:))),
-            ("Legal & Licenses", #selector(showLegalAndLicenses(_:))),
-            ("Privacy & Security", #selector(showPrivacyAndSecurity(_:))),
-            ("Report a Concern", #selector(showReportAConcern(_:))),
-            ("Third Party Notices & Consent", #selector(showThirdPartyNotices(_:)))
-        ]
-        for (title, selector) in helpItems {
-            let item = NSMenuItem(title: title, action: selector, keyEquivalent: "")
-            item.target = self
-            helpMenu.addItem(item)
-        }
-        helpHeader.submenu = helpMenu
-
-        // 4. Settings
-        let settingsHeader = NSMenuItem(title: "Settings", action: nil, keyEquivalent: "")
-        let settingsMenu = NSMenu(title: "Settings")
-        let switchModesParent = NSMenuItem(title: "Switch Light/Dark modes", action: nil, keyEquivalent: "")
-        let switchModesSubmenu = NSMenu(title: "Switch Light/Dark modes")
-        switchModesSubmenu.delegate = self
-
-        let autoItem = NSMenuItem(title: "Auto mode", action: #selector(selectAutoMode(_:)), keyEquivalent: "")
-        autoItem.target = self
-        let lightItem = NSMenuItem(title: "Light mode", action: #selector(selectLightMode(_:)), keyEquivalent: "")
-        lightItem.target = self
-        let darkItem = NSMenuItem(title: "Dark mode", action: #selector(selectDarkMode(_:)), keyEquivalent: "")
-        darkItem.target = self
-
-        switchModesSubmenu.addItem(autoItem)
-        switchModesSubmenu.addItem(lightItem)
-        switchModesSubmenu.addItem(darkItem)
-        switchModesParent.submenu = switchModesSubmenu
-        settingsMenu.addItem(switchModesParent)
-        settingsHeader.submenu = settingsMenu
-
-        topAutoModeItem = autoItem
-        topLightModeItem = lightItem
-        topDarkModeItem = darkItem
-
-        // 5. View
-        let viewHeader = NSMenuItem(title: "View", action: nil, keyEquivalent: "")
-        let viewMenu = NSMenu(title: "View")
-        let refreshItem = NSMenuItem(title: "Refresh Shield Status", action: #selector(refreshShieldStatus(_:)), keyEquivalent: "r")
-        refreshItem.target = self
-        viewMenu.addItem(refreshItem)
-        viewMenu.addItem(.separator())
-        let fullScreenItem = NSMenuItem(title: "Toggle Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
-        fullScreenItem.keyEquivalentModifierMask = [.command, .control]
-        viewMenu.addItem(fullScreenItem)
-        viewHeader.submenu = viewMenu
-
-        // 6. Window
-        let windowHeader = NSMenuItem(title: "Window", action: nil, keyEquivalent: "")
-        let windowMenu = NSMenu(title: "Window")
-        windowMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
-        windowMenu.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
-        windowMenu.addItem(.separator())
-        windowMenu.addItem(withTitle: "Bring All to Front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
-        windowHeader.submenu = windowMenu
-
-        // Add Application menu first, then all remaining header menus sorted strictly alphabetically
-        mainMenu.addItem(appHeader)
-        let alphabeticalHeaders = [editHeader, fileHeader, helpHeader, settingsHeader, viewHeader, windowHeader].sorted {
-            $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
-        }
-        for header in alphabeticalHeaders {
-            mainMenu.addItem(header)
-        }
-
-        NSApp.mainMenu = mainMenu
-        NSApp.helpMenu = helpMenu
-        NSApp.windowsMenu = windowMenu
+        NSApp.mainMenu = built.mainMenu
+        NSApp.helpMenu = built.helpMenu
+        NSApp.windowsMenu = built.windowMenu
     }
 
     // MARK: - Right-Side macOS Menu Bar Status Item
@@ -281,7 +172,9 @@ final class PlovrenAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
         }
 
         if case let .textboxActive(appBundleID, role) = monitor.status {
-            let detailItem = NSMenuItem(title: "\(appBundleID) (\(role))", action: nil, keyEquivalent: "")
+            let safeBundleID = PolicyEngine.displaySafeBundleID(appBundleID)
+            let safeRole = EditableRoleClassifier.sanitizedRoleToken(role)
+            let detailItem = NSMenuItem(title: "\(safeBundleID) (\(safeRole))", action: nil, keyEquivalent: "")
             detailItem.isEnabled = false
             menu.addItem(detailItem)
         }
@@ -372,63 +265,70 @@ final class PlovrenAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
 
     // MARK: - Menu Bar Actions
 
-    @objc private func openDashboard(_ sender: Any?) {
+    @objc func openDashboard(_ sender: Any?) {
         createAndShowMainDashboardWindow()
     }
 
-    @objc private func refreshShieldStatus(_ sender: Any?) {
+    @objc func refreshShieldStatus(_ sender: Any?) {
         monitor.refreshPermissionAndState()
     }
 
-    @objc private func unlockKeyboard(_ sender: Any?) {
+    @objc func unlockKeyboard(_ sender: Any?) {
         monitor.unlockKeyboardNow()
     }
 
-    @objc private func toggleProtectionArmed(_ sender: Any?) {
+    @objc func toggleProtectionArmed(_ sender: Any?) {
         monitor.isProtectionArmed.toggle()
     }
 
-    @objc private func openAccessibilitySettings(_ sender: Any?) {
+    @objc func openAccessibilitySettings(_ sender: Any?) {
         monitor.openAccessibilitySettings()
     }
 
-    @objc private func selectAutoMode(_ sender: Any?) {
+    @objc func selectAutoMode(_ sender: Any?) {
         appState.appearanceMode = .auto
     }
 
-    @objc private func selectLightMode(_ sender: Any?) {
+    @objc func selectLightMode(_ sender: Any?) {
         appState.appearanceMode = .light
     }
 
-    @objc private func selectDarkMode(_ sender: Any?) {
+    @objc func selectDarkMode(_ sender: Any?) {
         appState.appearanceMode = .dark
     }
 
-    @objc private func showAboutPlovren(_ sender: Any?) {
+    /// Configures the dedicated Help window for `topic` without showing it. Help never touches the
+    /// dashboard window.
+    @discardableResult
+    func prepareHelpWindow(_ topic: HelpDocumentTopic) -> NSWindow {
+        helpWindowController.prepareWindow(topic: topic, appState: appState)
+    }
+
+    @objc func showAboutPlovren(_ sender: Any?) {
         helpWindowController.show(topic: .aboutPlovren, appState: appState)
     }
 
-    @objc private func showFeaturesAndUsage(_ sender: Any?) {
+    @objc func showFeaturesAndUsage(_ sender: Any?) {
         helpWindowController.show(topic: .featuresAndUsage, appState: appState)
     }
 
-    @objc private func showLegalAndLicenses(_ sender: Any?) {
+    @objc func showLegalAndLicenses(_ sender: Any?) {
         helpWindowController.show(topic: .legalAndLicenses, appState: appState)
     }
 
-    @objc private func showPrivacyAndSecurity(_ sender: Any?) {
+    @objc func showPrivacyAndSecurity(_ sender: Any?) {
         helpWindowController.show(topic: .privacyAndSecurity, appState: appState)
     }
 
-    @objc private func showReportAConcern(_ sender: Any?) {
+    @objc func showReportAConcern(_ sender: Any?) {
         helpWindowController.show(topic: .reportAConcern, appState: appState)
     }
 
-    @objc private func showThirdPartyNotices(_ sender: Any?) {
+    @objc func showThirdPartyNotices(_ sender: Any?) {
         helpWindowController.show(topic: .thirdPartyNotices, appState: appState)
     }
 
-    @objc private func quitApp(_ sender: Any?) {
+    @objc func quitApp(_ sender: Any?) {
         monitor.unlockKeyboardNow()
         NSApp.terminate(nil)
     }

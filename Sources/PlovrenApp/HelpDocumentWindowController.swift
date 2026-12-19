@@ -9,33 +9,47 @@ import SwiftUI
 final class HelpDocumentWindowController {
     private var window: NSWindow?
 
-    func show(topic: HelpDocumentTopic, appState: PlovrenAppState) {
-        if window == nil {
-            let newWindow = NSWindow(
+    /// The Help window, if it has been created.
+    var windowIfLoaded: NSWindow? { window }
+
+    /// Creates (once) and configures the single Help window for `topic` without bringing it on screen.
+    @discardableResult
+    func prepareWindow(topic: HelpDocumentTopic, appState: PlovrenAppState) -> NSWindow {
+        let helpWindow: NSWindow
+        if let existing = window {
+            helpWindow = existing
+        } else {
+            helpWindow = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 520, height: 360),
                 styleMask: [.titled, .closable, .resizable],
                 backing: .buffered,
-                defer: false
+                defer: true
             )
-            newWindow.isReleasedWhenClosed = false
-            newWindow.minSize = NSSize(width: 420, height: 280)
-            newWindow.center()
-            window = newWindow
+            helpWindow.isReleasedWhenClosed = false
+            helpWindow.minSize = NSSize(width: 420, height: 280)
+            PlovrenTheme.applyMonochromeChrome(to: helpWindow)
+            helpWindow.center()
+            window = helpWindow
         }
 
-        guard let window else { return }
-        window.title = topic.rawValue
-        window.appearance = appState.nsAppearance
+        helpWindow.title = topic.rawValue
+        helpWindow.appearance = appState.nsAppearance
 
         let rootView = HelpDocumentWindowView(
             topic: topic,
             appState: appState,
-            onClose: { [weak window] in
-                window?.close()
+            onClose: { [weak helpWindow] in
+                helpWindow?.close()
             }
         )
-        window.contentView = NSHostingView(rootView: rootView)
-        window.makeKeyAndOrderFront(nil)
+        helpWindow.contentView = NSHostingView(rootView: rootView)
+        return helpWindow
+    }
+
+    /// Opens ONLY the dedicated Help window. It never creates or reveals the main dashboard window.
+    func show(topic: HelpDocumentTopic, appState: PlovrenAppState) {
+        let helpWindow = prepareWindow(topic: topic, appState: appState)
+        helpWindow.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
 
@@ -52,13 +66,14 @@ private struct HelpDocumentWindowView: View {
 
     var body: some View {
         let isDark = appState.isEffectiveDark(colorScheme: colorScheme)
-        let bgColor = isDark ? Color.black : Color.white
-        let fgColor = isDark ? Color.white : Color.black
+        let bgColor = PlovrenTheme.background(isDark: isDark)
+        let fgColor = PlovrenTheme.foreground(isDark: isDark)
 
         VStack(alignment: .leading, spacing: 14) {
             Text(topic.rawValue)
                 .font(.title2.bold())
                 .foregroundStyle(fgColor)
+                .accessibilityAddTraits(.isHeader)
 
             ScrollView {
                 Text(topic.bodyText)

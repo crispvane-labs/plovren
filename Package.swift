@@ -31,14 +31,22 @@ let package = Package(
         .executableTarget(
             name: "PlovrenApp",
             dependencies: ["PlovrenCore", "PlovrenMacOS"],
-            resources: [
-                .copy("Resources/PrivacyInfo.xcprivacy"),
-                .copy("Resources/AppIcon.icns")
-            ]
+            // AppIcon.icns and PrivacyInfo.xcprivacy are copied into Plovren.app/Contents/Resources by
+            // scripts/build_app.sh. They are deliberately not SwiftPM resources: a SwiftPM resource
+            // bundle makes the compiler embed an absolute build-machine path in the executable.
+            exclude: ["Resources"]
         ),
         .testTarget(
             name: "PlovrenCoreTests",
             dependencies: ["PlovrenCore"]
+        ),
+        .testTarget(
+            name: "PlovrenMacOSTests",
+            dependencies: ["PlovrenCore", "PlovrenMacOS"]
+        ),
+        .testTarget(
+            name: "PlovrenAppTests",
+            dependencies: ["PlovrenCore", "PlovrenMacOS", "PlovrenApp"]
         )
     ]
 )

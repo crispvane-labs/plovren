@@ -23,6 +23,7 @@ public enum ResolvedProtectionAction: String, Equatable, Sendable {
     case v2MinimizeAndLock
     case v1DeferredBanner
     case antiDoSQuarantined
+    case antiDoSGlobalCooldown
     case allowlistedIgnored
 
     public var displayName: String {
@@ -33,6 +34,8 @@ public enum ResolvedProtectionAction: String, Equatable, Sendable {
             return "V1: Focus Restored + Top-Right Banner"
         case .antiDoSQuarantined:
             return "Anti-DoS Quarantined (Silent V1 Deferral)"
+        case .antiDoSGlobalCooldown:
+            return "Anti-DoS Global Cooldown (Silent V1 Deferral)"
         case .allowlistedIgnored:
             return "Allowlisted App (Ignored)"
         }
@@ -52,7 +55,7 @@ public enum BundleIDValidationResult: Equatable, Sendable {
         case .empty:
             return "Enter a macOS app bundle identifier (for example, com.apple.calculator)."
         case .invalidFormat:
-            return "Bundle ID must contain a dot and only letters, numbers, dots, hyphens, or underscores."
+            return "Bundle ID must contain a dot and only unaccented letters, numbers, dots, hyphens, or underscores (at most \(PolicyEngine.maxBundleIDLength) characters)."
         }
     }
 }
@@ -73,19 +76,75 @@ public struct PolicyEngine: Sendable {
         self.dosGuard = dosGuard
     }
 
+    /// Longest bundle identifier accepted from user input or shown in the UI.
+    public static let maxBundleIDLength = 155
+
+    /// Placeholder shown for processes that expose no (or an unprintable) bundle identifier.
+    public static let unidentifiedBundleID = "unidentified.app"
+
+    /// ASCII-only allow-list. `CharacterSet.alphanumerics` also matches non-Latin look-alike letters,
+    /// which would let a visually identical identifier be stored as a different rule.
+    private static func isAllowedBundleIDScalar(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x30...0x39, 0x41...0x5A, 0x61...0x7A:
+            return true
+        case 0x2D, 0x2E, 0x5F:
+            return true
+        default:
+            return false
+        }
+    }
+
     public static func validateBundleID(_ raw: String) -> BundleIDValidationResult {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             return .empty
         }
+        guard trimmed.unicodeScalars.count <= maxBundleIDLength else {
+            return .invalidFormat
+        }
         guard trimmed.contains("."), !trimmed.hasPrefix("."), !trimmed.hasSuffix(".") else {
             return .invalidFormat
         }
-        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: ".-_"))
-        guard trimmed.unicodeScalars.allSatisfy({ allowed.contains($0) }) else {
+        guard trimmed.unicodeScalars.allSatisfy(isAllowedBundleIDScalar) else {
             return .invalidFormat
         }
         return .valid(trimmed)
+    }
+
+    /// Returns a bundle identifier that is safe to render in the HUD, banner, menu bar, and dashboard.
+    ///
+    /// A bundle identifier is chosen by the app that declares it, so a hostile app could otherwise inject
+    /// arbitrary instructions, look-alike characters, or very long text into Plovren's own security UI.
+    /// Every character outside `[A-Za-z0-9._-]` becomes `?` and the result is truncated. Use this for
+    /// display only; policy lookups always use the exact identifier.
+    public static func displaySafeBundleID(_ raw: String, maxLength: Int = 96) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return unidentifiedBundleID
+        }
+        let limit = max(8, maxLength)
+        var output = String.UnicodeScalarView()
+        var truncated = false
+        for scalar in trimmed.unicodeScalars {
+            if output.count >= limit {
+                truncated = true
+                break
+            }
+            output.append(isAllowedBundleIDScalar(scalar) ? scalar : "?")
+        }
+        return truncated ? String(output) + "..." : String(output)
+    }
+
+    /// Drops persisted per-app rules whose key is not a well-formed bundle identifier.
+    public static func sanitizedOverrides(_ loaded: [String: AppPolicyOverride]) -> [String: AppPolicyOverride] {
+        var result: [String: AppPolicyOverride] = [:]
+        for (key, value) in loaded {
+            if case let .valid(clean) = validateBundleID(key) {
+                result[clean] = value
+            }
+        }
+        return result
     }
 
     public mutating func setOverride(_ override: AppPolicyOverride, for bundleID: String) {
@@ -116,22 +175,33 @@ public struct PolicyEngine: Sendable {
             return .antiDoSQuarantined
         }
 
+        let wantsKeyboardLock: Bool
         if let override = perAppOverrides[source] {
             switch override {
             case .v2MinimizeAndLock:
-                return .v2MinimizeAndLock
+                wantsKeyboardLock = true
             case .v1DeferredBanner:
-                return .v1DeferredBanner
+                wantsKeyboardLock = false
             case .allowlisted:
                 return .allowlistedIgnored
             }
+        } else {
+            switch defaultMode {
+            case .v2MinimizeAndLock:
+                wantsKeyboardLock = true
+            case .v1DeferredBanner:
+                wantsKeyboardLock = false
+            }
         }
 
-        switch defaultMode {
-        case .v2MinimizeAndLock:
-            return .v2MinimizeAndLock
-        case .v1DeferredBanner:
+        guard wantsKeyboardLock else {
             return .v1DeferredBanner
         }
+
+        // Global lock budget: rotating bundle identifiers must not keep the keyboard locked indefinitely.
+        guard dosGuard.requestGlobalLock(at: effectiveTime) else {
+            return .antiDoSGlobalCooldown
+        }
+        return .v2MinimizeAndLock
     }
 }

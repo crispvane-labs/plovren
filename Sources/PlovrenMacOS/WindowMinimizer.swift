@@ -9,12 +9,18 @@ import PlovrenCore
 /// Never synthesises mouse movement or mouse clicks.
 @MainActor
 public enum WindowMinimizer {
+    /// Upper bound for one Accessibility request to App Y.
+    public static let messagingTimeoutSeconds: Float = 0.5
+
     public static func minimizeOrHide(pid: pid_t) -> WindowMinimizeAction {
         guard pid > 0 else {
             return .failedNoAccessibleWindow
         }
 
         let appElement = AXUIElementCreateApplication(pid)
+        // Bound every Accessibility round-trip: an unresponsive App Y must not stall Plovren's main thread
+        // (the default timeout is several seconds per call).
+        AXUIElementSetMessagingTimeout(appElement, messagingTimeoutSeconds)
         if let targetWindow = resolveTargetWindow(for: appElement) {
             if isWindowFullScreen(targetWindow) {
                 return hideApplicationFallback(pid: pid)
@@ -40,8 +46,8 @@ public enum WindowMinimizer {
             appElement,
             kAXFocusedWindowAttribute as CFString,
             &focusedWindowRef
-        ) == .success, let focusedWindowRef {
-            return (focusedWindowRef as! AXUIElement)
+        ) == .success, let window = asAXElement(focusedWindowRef) {
+            return window
         }
 
         var mainWindowRef: CFTypeRef?
@@ -49,8 +55,8 @@ public enum WindowMinimizer {
             appElement,
             kAXMainWindowAttribute as CFString,
             &mainWindowRef
-        ) == .success, let mainWindowRef {
-            return (mainWindowRef as! AXUIElement)
+        ) == .success, let window = asAXElement(mainWindowRef) {
+            return window
         }
 
         var windowsRef: CFTypeRef?
@@ -63,6 +69,14 @@ public enum WindowMinimizer {
         }
 
         return nil
+    }
+
+    /// Type-checked conversion: a misbehaving app can return a value of an unexpected type.
+    private static func asAXElement(_ value: CFTypeRef?) -> AXUIElement? {
+        guard let value, CFGetTypeID(value) == AXUIElementGetTypeID() else {
+            return nil
+        }
+        return unsafeDowncast(value, to: AXUIElement.self)
     }
 
     private static func isWindowFullScreen(_ window: AXUIElement) -> Bool {

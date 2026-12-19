@@ -149,11 +149,90 @@ struct DashboardView: View {
     }
 
     private var windowBackground: Color {
-        isDark ? .black : .white
+        PlovrenTheme.background(isDark: isDark)
     }
 
     private var primaryText: Color {
-        isDark ? .white : .black
+        PlovrenTheme.foreground(isDark: isDark)
+    }
+
+    /// Pure-colour separator (the system `Divider` renders grey).
+    private var separatorRule: some View {
+        Rectangle()
+            .fill(primaryText)
+            .frame(height: 1)
+            .accessibilityHidden(true)
+    }
+
+    /// Monochrome status badge. State is conveyed by text plus fill/outline shape, never by hue.
+    private func statusBadge(_ text: String, isFilled: Bool, accessibilityLabel: String) -> some View {
+        Text(text)
+            .font(.subheadline.bold())
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .foregroundStyle(isFilled ? windowBackground : primaryText)
+            .background(Capsule().fill(isFilled ? primaryText : windowBackground))
+            .overlay(Capsule().strokeBorder(primaryText, lineWidth: 1.5))
+            .accessibilityLabel(accessibilityLabel)
+    }
+
+    /// Error message identified by an icon and an "Error:" prefix instead of red text.
+    private func errorNotice(_ message: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .accessibilityHidden(true)
+            Text("Error: \(message)")
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.caption.bold())
+        .foregroundStyle(primaryText)
+    }
+
+    /// Text field with a persistent visible label and a pure-colour outline
+    /// (no grey placeholder text, no system bezel).
+    private func labelledField(_ label: String, text: Binding<String>, width: CGFloat? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label)
+                .font(.caption.bold())
+                .foregroundStyle(primaryText)
+                .accessibilityHidden(true)
+            TextField("", text: text)
+                .textFieldStyle(.plain)
+                .font(.body)
+                .foregroundStyle(primaryText)
+                .tint(primaryText)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .frame(width: width)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous).fill(windowBackground)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(primaryText, lineWidth: 1.5)
+                )
+                .accessibilityLabel(label)
+        }
+    }
+
+    /// Single-choice selector built from Plovren buttons; the selected option carries the tick prefix.
+    private func choiceButtons<Option: Hashable>(
+        groupLabel: String,
+        options: [Option],
+        title: @escaping (Option) -> String,
+        selection: Binding<Option>
+    ) -> some View {
+        let buttons = ForEach(options, id: \.self) { option in
+            Button(title(option)) {
+                selection.wrappedValue = option
+            }
+            .buttonStyle(PlovrenButtonStyle(isActive: selection.wrappedValue == option))
+        }
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { buttons }
+            VStack(alignment: .leading, spacing: 8) { buttons }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(groupLabel)
     }
 
     var body: some View {
@@ -192,7 +271,7 @@ struct DashboardView: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(primaryText.opacity(0.25), lineWidth: 1)
+                .strokeBorder(primaryText, lineWidth: 1)
         )
     }
 
@@ -223,21 +302,14 @@ struct DashboardView: View {
                     .font(.headline)
                     .foregroundStyle(primaryText)
                 Spacer()
-                Text(monitor.status.menuBarTitle)
-                    .font(.subheadline.bold())
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(
-                        Capsule().fill(statusBadgeColor.opacity(0.22))
-                    )
-                    .foregroundStyle(primaryText)
-                    .overlay(
-                        Capsule().strokeBorder(statusBadgeColor, lineWidth: 1)
-                    )
-                    .accessibilityLabel("Current shield status: \(monitor.status.menuBarTitle)")
+                statusBadge(
+                    monitor.status.menuBarTitle,
+                    isFilled: monitor.status.isTextboxActive,
+                    accessibilityLabel: "Current shield status: \(monitor.status.menuBarTitle)"
+                )
             }
 
-            Divider()
+            separatorRule
 
             switch monitor.status {
             case .permissionRequired:
@@ -304,17 +376,11 @@ struct DashboardView: View {
                     .font(.headline)
                     .foregroundStyle(primaryText)
                 Spacer()
-                Text(monitor.isProtectionArmed ? "Armed" : "Paused")
-                    .font(.subheadline.bold())
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(
-                        Capsule().fill((monitor.isProtectionArmed ? Color.green : primaryText).opacity(0.18))
-                    )
-                    .foregroundStyle(primaryText)
-                    .overlay(
-                        Capsule().strokeBorder(monitor.isProtectionArmed ? Color.green : primaryText, lineWidth: 1)
-                    )
+                statusBadge(
+                    monitor.isProtectionArmed ? "Armed" : "Paused",
+                    isFilled: monitor.isProtectionArmed,
+                    accessibilityLabel: monitor.isProtectionArmed ? "Protection armed" : "Protection paused"
+                )
             }
 
             Text("When another app unexpectedly steals focus while a textbox is active (without a user click, Cmd+Tab, or Cmd+Space within 500 ms), Plovren immediately blocks keyboard input for your configured duration, counts down in the menu bar, and minimises the originating app window—or hides it if Full-Screen.")
@@ -351,12 +417,12 @@ struct DashboardView: View {
             }
 
             if case let .locked(remaining, total, blockedCount, sourceApp, targetApp, _) = monitor.keyboardLockState {
-                Divider()
+                separatorRule
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Keyboard Input Blocked: \(remaining)s remaining (of \(total)s)")
                         .font(.subheadline.bold())
                         .foregroundStyle(primaryText)
-                    Text("Blocked keystrokes: \(blockedCount) • \(targetApp) protected from \(sourceApp)")
+                    Text("Blocked keystrokes: \(blockedCount) • \(PolicyEngine.displaySafeBundleID(targetApp)) protected from \(PolicyEngine.displaySafeBundleID(sourceApp))")
                         .font(.caption)
                         .foregroundStyle(primaryText)
                     Button("Unlock Keyboard Now") {
@@ -367,13 +433,11 @@ struct DashboardView: View {
             }
 
             if let gateError = monitor.keyboardGateError {
-                Text(gateError)
-                    .font(.caption)
-                    .foregroundStyle(.red)
+                errorNotice(gateError)
             }
 
             if let outcome = monitor.lastFocusStealOutcome {
-                Divider()
+                separatorRule
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
                         Text("Last Intercepted Focus Steal")
@@ -393,10 +457,10 @@ struct DashboardView: View {
                             .font(.caption)
                             .foregroundStyle(primaryText)
                     }
-                    Text("Focus-stealing app (App X): \(outcome.event.sourceAppBundleID)")
+                    Text("Focus-stealing app (App X): \(PolicyEngine.displaySafeBundleID(outcome.event.sourceAppBundleID))")
                         .font(.caption)
                         .foregroundStyle(primaryText)
-                    Text("Protected textbox app (App Y): \(outcome.event.targetAppBundleID) (\(outcome.event.targetRole))")
+                    Text("Protected textbox app (App Y): \(PolicyEngine.displaySafeBundleID(outcome.event.targetAppBundleID)) (\(EditableRoleClassifier.sanitizedRoleToken(outcome.event.targetRole)))")
                         .font(.caption)
                         .foregroundStyle(primaryText)
                 }
@@ -410,43 +474,39 @@ struct DashboardView: View {
                 .font(.headline)
                 .foregroundStyle(primaryText)
 
-            Picker("Global Default Mode", selection: $monitor.defaultMode) {
-                ForEach(ProtectionMode.allCases, id: \.self) { mode in
-                    Text(mode.displayName).tag(mode)
-                }
-            }
-            .pickerStyle(.menu)
+            Text("Global Default Mode")
+                .font(.subheadline.bold())
+                .foregroundStyle(primaryText)
+            choiceButtons(
+                groupLabel: "Global default mode",
+                options: ProtectionMode.allCases,
+                title: { $0.displayName },
+                selection: $monitor.defaultMode
+            )
 
-            Divider()
+            separatorRule
 
             Text("Per-App Override (V2 / V1 / Allowlist)")
                 .font(.subheadline.bold())
                 .foregroundStyle(primaryText)
 
-            HStack(spacing: 8) {
-                TextField("e.g. com.apple.calculator", text: $policyBundleInput)
-                    .textFieldStyle(.roundedBorder)
-                    .accessibilityLabel("App bundle identifier")
+            labelledField("App bundle identifier (for example, com.apple.calculator)", text: $policyBundleInput)
 
-                Picker("Policy", selection: $selectedPolicyOverride) {
-                    ForEach(AppPolicyOverride.allCases, id: \.self) { item in
-                        Text(item.displayName).tag(item)
-                    }
-                }
-                .labelsHidden()
-                .frame(width: 210)
+            choiceButtons(
+                groupLabel: "Policy for this app",
+                options: AppPolicyOverride.allCases,
+                title: { $0.displayName },
+                selection: $selectedPolicyOverride
+            )
 
-                Button("Add Rule") {
-                    activeActionButtonID = "addRule"
-                    addAppPolicyRule()
-                }
-                .buttonStyle(PlovrenButtonStyle(isActive: activeActionButtonID == "addRule"))
+            Button("Add Rule") {
+                activeActionButtonID = "addRule"
+                addAppPolicyRule()
             }
+            .buttonStyle(PlovrenButtonStyle(isActive: activeActionButtonID == "addRule"))
 
             if let policyError = policyValidationError {
-                Text(policyError)
-                    .font(.caption)
-                    .foregroundStyle(.red)
+                errorNotice(policyError)
             }
 
             if !monitor.perAppOverrides.isEmpty {
@@ -469,14 +529,14 @@ struct DashboardView: View {
             }
 
             if !monitor.quarantinedBundleIDs.isEmpty {
-                Divider()
+                separatorRule
                 Text("Anti-DoS Quarantined Apps (3+ Focus Steals in 2 Min)")
                     .font(.subheadline.bold())
                     .foregroundStyle(primaryText)
 
                 ForEach(monitor.quarantinedBundleIDs, id: \.self) { bundleID in
                     HStack {
-                        Text(bundleID)
+                        Text(PolicyEngine.displaySafeBundleID(bundleID))
                             .font(.caption.bold())
                             .foregroundStyle(primaryText)
                         Spacer()
@@ -510,11 +570,8 @@ struct DashboardView: View {
                 .font(.callout)
                 .foregroundStyle(primaryText)
 
-            HStack(spacing: 10) {
-                TextField("30", text: $durationInput)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 100)
-                    .accessibilityLabel("Keyboard block duration in seconds")
+            HStack(alignment: .bottom, spacing: 10) {
+                labelledField("Seconds (1 to 120)", text: $durationInput, width: 120)
 
                 Button("Save Duration") {
                     activeActionButtonID = "saveDuration"
@@ -531,25 +588,12 @@ struct DashboardView: View {
             }
 
             if let error = durationValidationError {
-                Text(error)
-                    .font(.caption)
-                    .foregroundStyle(.red)
+                errorNotice(error)
             } else if let saved = durationSavedNotice {
                 Text(saved)
                     .font(.caption)
                     .foregroundStyle(primaryText)
             }
-        }
-    }
-
-    private var statusBadgeColor: Color {
-        switch monitor.status {
-        case .permissionRequired:
-            return .orange
-        case .idle:
-            return primaryText
-        case .textboxActive:
-            return .green
         }
     }
 

@@ -1,7 +1,7 @@
-# Plovren v0.1.0-rc1 — Founder Test Report #1 (Stage 1 Clean-Account Pre-Flight)
+# Plovren v0.1.0-rc5 — Founder Test Report #1 (Stage 1 Clean-Account Pre-Flight)
 
 **Date:** 19 December 2026  
-**Build Under Test:** `Plovren v0.1.0-rc1` (Release `arm64`, Direct Notarized target)  
+**Build Under Test:** `Plovren v0.1.0-rc5` (Release `arm64`, Direct Notarized target — Post 4-Way Cross-AI Audit Hardening)  
 **Reference Checklist:** `docs/CLEAN_ACCOUNT_PREFLIGHT_CHECKLIST.md`
 
 ---
@@ -10,32 +10,27 @@
 
 | Check | Result | Details |
 | :--- | :--- | :--- |
-| Automated Unit Tests (`swift test`) | **PASS** | `23/23` tests passed (`ActiveTextboxFeatureTests`: 7, `FocusStealFeatureTests`: 5, `KeyboardGateFeatureTests`: 3, `PolicyAndDoSFeatureTests`: 4, `AuditAndSearchFeatureTests`: 4) |
-| Zero-PII & Secret RC Audit (`scripts/audit_project.py`) | **PASS** | `0` PII, local-path, secret, or missing-file findings across repo and full `git log -p` |
-| Binary Architecture (`lipo -info`) | **PASS** | Native Apple Silicon `arm64` (`Non-fat file`) |
+| Automated Test Suite (`swift test`) | **PASS** | `87` tests (`86` passed, `0` failed, `1` opt-in live-tap test skipped by design) across `PlovrenCoreTests`, `PlovrenMacOSTests`, and `PlovrenAppTests` |
+| Zero-PII & Forbidden-API RC Audit (`scripts/audit_project.py`) | **PASS** | `0` PII, local-path, secret, email, or forbidden-API findings across working tree, binary scan, and Git history |
+| Binary Architecture & Path-Leak Check | **PASS** | Native Apple Silicon `arm64` (`Non-fat file`); `0` embedded build-machine paths |
 | Privacy Manifest (`PrivacyInfo.xcprivacy`) | **PASS** | Bundled in `Plovren.app/Contents/Resources/PrivacyInfo.xcprivacy` (`NSPrivacyTracking = false`, `UserDefaults CA92.1` declared) |
-| Feature 1–5 Dev-Account Manual Verification | **PASS** | All 5 core features verified pass on native macOS Apple Silicon |
+| 4-Way Cross-AI Adversarial Audit Reconciliation | **PASS** | Reconciled findings across Antigravity, Claude Code, GitHub Copilot, and Grok Build (`docs/CROSS_AI_AUDIT_SYNTHESIS.md`) |
 
 ---
 
 ## 2. Stage 1 Clean macOS User Account Manual Verification ($0)
 
-Complete these checks on a **brand-new standard macOS user account** (System Settings → Users & Groups → Add User) using the Release `dist/Plovren.app`:
+Complete these checks on a **brand-new standard macOS user account** (System Settings → Users & Groups → Add User) using the installed `/Applications/Plovren.app`:
 
 | # | Verification Area | Status | Notes / Findings |
 | :--- | :--- | :--- | :--- |
 | 1 | First launch on clean account (no crash, shows **Permission Needed**) | `[ ] Pending` | |
-| 2 | Accessibility & Input Monitoring onboarding + revoke/recover cleanly | `[ ] Pending` | |
-| 3 | V2 Default: 5s test -> App Y minimises (0 text loss), Menu Bar `Locked 30s`, HUD appears, keys blocked, mouse **Unlock Keyboard Now** works | `[ ] Pending` | |
-| 4 | Full-Screen Fallback (`Hid App (Full-Screen Fallback)`) + keyboard lock | `[ ] Pending` | |
-| 5 | Intentional Switch Suppression (`Cmd+Tab`, `Cmd+Space`, direct click) | `[ ] Pending` | |
-| 6 | Emergency & Accessibility pass-through (`Cmd+Option+Esc`, `Cmd+F5`) + Quit mid-lock restores keyboard | `[ ] Pending` | |
-| 7 | Anti-DoS Quarantine (3 steals in 2 min) + V1 Banner + Allowlist + Release Quarantine | `[ ] Pending` | |
-| 8 | Forensic Audit Log: `Chain Verified`, Boolean search (`source:com.apple.* AND blocked:>0`), parse error handling, Ed25519 signed JSON/CSV export offline | `[ ] Pending` | |
-| 9 | Menu bar (`Plovren → About Plovren`, `Settings → Switch Light/Dark modes`, `Help` alphabetised), monochrome 4-rounded-corner buttons, & "Invisible Window" Dock/Menu reopen | `[ ] Pending` | |
+| 2 | Accessibility & Input Monitoring onboarding + revoke mid-lock releases keyboard immediately | `[ ] Pending` | |
+| 3 | V2 Default: click inside Notes/TextEdit textbox -> 5s test -> App Y minimises (0 text loss), Menu Bar `Locked 30s`, HUD appears, keys blocked, mouse **Unlock Keyboard Now** works (including while menu is open) | `[ ] Pending` | |
+| 4 | Held-key drain: hold a key across unlock boundary -> auto-repeats dropped, next fresh press works | `[ ] Pending` | |
+| 5 | Full-Screen Fallback (`Hid App (Full-Screen Fallback)`) + keyboard lock | `[ ] Pending` | |
+| 6 | Intentional Switch Suppression (`Cmd+Tab`, `Cmd+Space`, outside click) vs in-textbox click | `[ ] Pending` | |
+| 7 | Emergency & VoiceOver pass-through (`Cmd+Option+Esc`, `Cmd+F5` + VoiceOver lock/unlock announcements) + Sleep/Wake & Quit mid-lock restore keyboard | `[ ] Pending` | |
+| 8 | Anti-DoS Quarantine (3 steals in 2 min per app + 5th global lock cooldown) + V1 Banner + Allowlist + Release Quarantine | `[ ] Pending` | |
+| 9 | Menu bar (`Plovren | Edit | File | Help | Settings | View | Window`), `Settings → Switch Light/Dark modes → Auto / Light / Dark`, pure `#000000`/`#FFFFFF` monochrome contrast, `"✓ "` button tick prefix, Help window isolation, & Dock reopen even when Help is open | `[ ] Pending` | |
 | 10 | `Console.app` clean (zero unexpected crash/hang logs) | `[ ] Pending` | |
-
----
-
-## 3. Defects & Follow-Up Actions
-- *(Record any issues observed during the clean-account pass here; if zero defects are found, mark Stage 1 Complete and proceed to Phase 3 Cross-AI Audit / Stage 2 Developer ID G2 Notarized Beta.)*

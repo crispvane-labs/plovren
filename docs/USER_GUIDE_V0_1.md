@@ -34,20 +34,23 @@ Whenever your text cursor is blinking inside an active textbox (`App Y`) and a d
   - **V2 (Default):** Auto-minimise `App Y` + `X`-second keyboard block + Countdown HUD.
   - **V1 (Focus Lock):** Restore focus to `App Y` + non-activating top-right notification banner (no keyboard lock).
   - **Allowlisted (Trusted):** Ignore focus steals from trusted utilities (e.g., launchers).
-- **Anti-DoS Circuit Breaker:** Any app triggering `>= 3` unexpected focus steals within `2` minutes is automatically quarantined into silent V1 deferral so pop-up spam cannot lock your keyboard. You can release quarantine at any time in the Dashboard.
+- **Anti-DoS Circuit Breaker:** Any app triggering `>= 3` unexpected focus steals within `2` minutes is automatically quarantined into silent V1 deferral so pop-up spam cannot lock your keyboard. You can release quarantine at any time in the Dashboard. In addition, Plovren grants at most four keyboard blocks in any `2`-minute window across all apps; further focus steals in that window are handled as V1 (focus restored + banner) for `2` minutes.
+- **Intentional Switches:** `Cmd+Tab`, `Cmd+Space`, `Cmd+Q`, `Cmd+H`, and mouse clicks outside the text field you are typing in count as deliberate for `500 ms`. Clicking into a text field of the app you are typing in does not.
+- **Unlocking Early:** Use the mouse (or VoiceOver) on **Unlock Keyboard Now** in the top-right panel, the Dashboard, or the menu bar item. The block also ends by itself when the timer reaches zero, when the Mac sleeps or wakes, on fast user switching, and when Plovren quits. VoiceOver announces when the keyboard is blocked and unblocked.
+- **If the Keyboard Block Cannot Start:** If macOS does not let Plovren install its keyboard block (for example, Input Monitoring access is missing), Plovren restores focus to your app and shows a warning instead of claiming the keyboard is blocked.
 - **Always-Available Emergency & Accessibility Shortcuts:** During a keyboard block, macOS VoiceOver (`Cmd+F5`, `Ctrl+Option+…`), Force Quit (`Cmd+Option+Esc`), Lock Screen (`Ctrl+Cmd+Q`), and media/brightness keys always pass through.
 
 ---
 
-## 4. Forensic Audit Log & Boolean Search
+## 4. What Plovren Stores
 
-Every intercepted focus steal is appended to a local, zero-PII, SHA-256 hash-chained log (`~/Library/Application Support/Plovren/audit-log.jsonl`). Plovren never records typed text or window titles.
-
-- **Search Operators:** Supports `AND`, `OR`, `NOT`, `(...)`, `"exact phrase"`, `-exclude`, `prefix*`, `source:`, `target:`, `action:`, `mode:`, `after:YYYY-MM-DD`, `before:YYYY-MM-DD`, and `blocked:>N`.
-- **Signed Export:** Export filtered or full logs as **Ed25519-signed JSON or CSV** envelopes for tamper-evident anti-scapegoat proof.
+Plovren `v0.1.0` keeps no log or history file. It stores only its settings (appearance mode, block duration, armed state, default mode, and your per-app rules) in macOS user defaults. The **Last Intercepted Focus Steal** panel is held in memory and is cleared when Plovren quits. Plovren never records typed text or window titles.
 
 ---
 
-## 5. Known macOS Security Boundary
+## 5. Known Limits
 
-System-level macOS **Secure Event Input** prompts (SIP, TCC permission alerts, Keychain / `SecurityAgent` password dialogs) are protected by macOS and cannot be intercepted by user-space applications.
+- System-level macOS **Secure Event Input** prompts (SIP, TCC permission alerts, Keychain / `SecurityAgent` password dialogs) are protected by macOS and cannot be intercepted by user-space applications.
+- Plovren blocks keyboard input only. It does not block mouse clicks.
+- **Allowlisted (Trusted)** rules match an app by its bundle identifier, which another app can imitate. Allowlist only apps you trust.
+- Launching an app from Spotlight, Mission Control, or a trackpad gesture more than `500 ms` after the last recognised shortcut or click can look like a focus steal and start a keyboard block. Use **Unlock Keyboard Now**, or add the launcher's target app as a V1 or Allowlisted rule.

@@ -24,6 +24,28 @@ public enum EditableRoleClassifier {
         "AXSecureTextField"
     ]
 
+    /// Fallback token used when an app reports an implausible Accessibility role or subrole.
+    public static let unknownRoleToken = "AXUnknown"
+
+    /// Accessibility role and subrole strings are supplied by the inspected app and are shown in
+    /// Plovren's UI. Anything that is not a short ASCII alphanumeric token is replaced, so an app
+    /// cannot inject arbitrary text into the dashboard or menu bar through its role name.
+    public static func sanitizedRoleToken(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.unicodeScalars.count <= 64 else {
+            return unknownRoleToken
+        }
+        let isPlain = trimmed.unicodeScalars.allSatisfy { scalar in
+            switch scalar.value {
+            case 0x30...0x39, 0x41...0x5A, 0x61...0x7A:
+                return true
+            default:
+                return false
+            }
+        }
+        return isPlain ? trimmed : unknownRoleToken
+    }
+
     /// Returns `true` when the focused element is an active text input.
     public static func isEditableTextInput(_ descriptor: FocusedElementDescriptor) -> Bool {
         let role = descriptor.role.trimmingCharacters(in: .whitespacesAndNewlines)

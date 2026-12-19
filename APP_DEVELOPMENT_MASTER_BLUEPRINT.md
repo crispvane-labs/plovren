@@ -7,6 +7,9 @@
 **Master Lifecycle Reference:** Antigravity Omni-Platform App & Browser Extension Development Blueprint (6-Phase / 18-Step Lifecycle, Baseline December 2026)  
 **Migrated Design History:** Integrated from Anti-Typejacking Focus-Guard Version 1, Version 2, `/grill-me` Interview Decisions, and Full Implementation Plan (18–19 December 2026)
 
+
+> **Implementation status note (`v0.1.0`, independent audit):** This blueprint records the original design. Three points differ in the shipped `v0.1.0` code: (1) the Forensic Audit Log, Ed25519 export, and Boolean search (Feature 6, `AuditStore.swift`) were removed in `v0.1.0-rc2` and are **not** part of `v0.1.0`; Plovren writes no log file. (2) The keyboard gate runs its event tap on a dedicated thread with a monotonic deadline enforced inside the tap, adds a global Anti-DoS lock budget, and identifies apps by process ID. (3) Intentional-switch signals come from `NSEvent` global monitors plus an Accessibility hit-test of mouse clicks, not from a passive event tap. See `PRIVACY.md`, `SECURITY.md`, and `docs/USER_GUIDE_V0_1.md` for the current behaviour.
+
 ---
 
 ## 1. Threat Model, Core Purpose & Product Evolution

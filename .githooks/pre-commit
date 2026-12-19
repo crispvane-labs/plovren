@@ -10,11 +10,11 @@ fi
 FAIL=0
 while IFS= read -r file; do
   [ -f "$file" ] || continue
-  # Skip this hook itself
-  if [ "$file" = ".githooks/pre-commit" ]; then
+  # Skip this hook itself and the audit scanner script (which hold detection regex patterns)
+  if [ "$file" = ".githooks/pre-commit" ] || [ "$file" = "scripts/audit_project.py" ]; then
     continue
   fi
-  if grep -nE '(/Users/[A-Za-z0-9._-]+|BEGIN (RSA|EC|OPENSSH|PRIVATE) KEY|ghp_[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{35})' "$file" >/dev/null 2>&1; then
+  if grep -nE '(/Users/[A-Za-z0-9._-]+|BEGIN [A-Z0-9 ]{0,24}PRIVATE KEY|gh[ousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AIza[0-9A-Za-z_-]{35})' "$file" >/dev/null 2>&1; then
     echo "ERROR: Potential local path or secret detected in staged file: $file" >&2
     FAIL=1
   fi

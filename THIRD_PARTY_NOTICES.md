@@ -4,7 +4,6 @@ Plovren `v0.1.0` links exclusively against native Apple macOS system frameworks:
 - `AppKit`
 - `ApplicationServices`
 - `Combine`
-- `CryptoKit`
 - `Foundation`
 - `SwiftUI`
 

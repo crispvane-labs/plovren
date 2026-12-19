@@ -23,7 +23,7 @@
       "type": "library",
       "name": "PlovrenCore",
       "version": "0.1.0",
-      "description": "Platform-independent Swift 6 focus-guard core, policy engine, Anti-DoS guard, hash-chained audit store, and Boolean search engine."
+      "description": "Platform-independent Swift 6 focus-guard core, policy engine, Anti-DoS guard, and fail-safe keyboard lock state machine."
     },
     {
       "type": "library",

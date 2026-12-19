@@ -12,6 +12,9 @@ final class V1BannerController {
     private var dismissTimer: Timer?
     private var cancellables = Set<AnyCancellable>()
 
+    /// Long enough to read the message; it is also kept in the dashboard afterwards.
+    static let autoDismissSeconds: TimeInterval = 10
+
     func bind(to monitor: AccessibilityTextMonitor, appState: PlovrenAppState) {
         guard cancellables.isEmpty else { return }
 
@@ -77,11 +80,15 @@ final class V1BannerController {
 
         panel.orderFrontRegardless()
 
-        dismissTimer = Timer.scheduledTimer(withTimeInterval: 6.0, repeats: false) { _ in
-            Task { @MainActor in
+        // Common run-loop modes: the banner must still dismiss while a menu is being tracked.
+        // The same information stays available under "Last Intercepted Focus Steal" in the dashboard.
+        let timer = Timer(timeInterval: Self.autoDismissSeconds, repeats: false) { _ in
+            MainActor.assumeIsolated {
                 onDismiss()
             }
         }
+        RunLoop.main.add(timer, forMode: .common)
+        dismissTimer = timer
     }
 
     private func hide() {
@@ -99,14 +106,15 @@ private struct V1BannerContentView: View {
 
     var body: some View {
         let isDark = appState.isEffectiveDark(colorScheme: colorScheme)
-        let bgColor = isDark ? Color.black : Color.white
-        let fgColor = isDark ? Color.white : Color.black
+        let bgColor = PlovrenTheme.background(isDark: isDark)
+        let fgColor = PlovrenTheme.foreground(isDark: isDark)
 
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Image(systemName: "shield.checkered")
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(fgColor)
+                    .accessibilityHidden(true)
                 Text("Plovren Focus Guard")
                     .font(.headline.bold())
                     .foregroundStyle(fgColor)
@@ -134,7 +142,7 @@ private struct V1BannerContentView: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(fgColor.opacity(0.45), lineWidth: 1)
+                .strokeBorder(fgColor, lineWidth: 1.5)
         )
         .preferredColorScheme(appState.preferredSwiftUIColorScheme)
     }

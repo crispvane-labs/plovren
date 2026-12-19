@@ -52,7 +52,9 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
     <key>CFBundleShortVersionString</key>
     <string>0.1.0</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>5</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.utilities</string>
     <key>LSMinimumSystemVersion</key>
     <string>15.0</string>
     <key>NSHighResolutionCapable</key>
@@ -65,7 +67,15 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
-# Local ad-hoc signature so macOS Accessibility permissions bind consistently during development
-codesign --force --deep --sign - "$APP_DIR"
+# Local ad-hoc signature so macOS Accessibility permissions bind consistently during development.
+# The bundle holds a single executable, so it is signed directly (Apple discourages signing with --deep).
+codesign --force --sign - "$APP_DIR"
+codesign --verify --deep --strict "$APP_DIR"
+
+# Zero-PII gate: the shipped executable must not embed a build-machine path.
+if strings -a "$MACOS_DIR/PlovrenApp" | grep -E '/Users/|/home/|/private/(tmp|var)/|/var/(folders|tmp)/' >/dev/null; then
+  echo "ERROR: build-machine path found inside $MACOS_DIR/PlovrenApp" >&2
+  exit 1
+fi
 
 echo "Built bundle at: $APP_DIR"
