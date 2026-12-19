@@ -4,9 +4,11 @@ import SwiftUI
 
 enum HelpDocumentTopic: String, Identifiable {
     case featuresAndUsage = "Features and Usage guide"
+    case insertSearchOperator = "Insert Search Operator"
     case legalAndLicenses = "Legal & Licenses"
     case privacyAndSecurity = "Privacy & Security"
     case reportAConcern = "Report a Concern"
+    case searchOperatorReference = "Search Operator & Command Reference"
     case thirdPartyNotices = "Third Party Notices & Consent"
     case aboutPlovren = "About Plovren"
 
@@ -16,10 +18,21 @@ enum HelpDocumentTopic: String, Identifiable {
         switch self {
         case .featuresAndUsage:
             return """
-            Plovren monitors whether an active editable text field (such as AXTextField, AXTextArea, AXComboBox, AXSearchField, or an editable web text control) currently has focus on macOS.
-
-            Feature 1 (Active): Live active-textbox detection with Menu Bar shield indicator and configurable lock duration (default: 30 seconds, range: 1–120 seconds).
-            Upcoming Features: Unexpected focus-steal auto-minimise, 30-second global keyboard input block with live menu bar countdown and top-right HUD, Anti-DoS circuit breaker, and zero-PII hash-chained forensic audit log.
+            Plovren defeats covert focus-stealing ("typejacking") attacks on macOS:
+            1. Active-Textbox Monitor: Detects editable text controls without reading or storing typed text.
+            2. Unexpected Focus-Steal Auto-Minimise: Programmatically minimises App Y (or hides it if Full-Screen) when App X unexpectedly steals focus, while suppressing intentional switches (Cmd+Tab, Cmd+Space, outside click <= 500 ms).
+            3. Configurable 30-Second Keyboard Block & Countdown HUD: Blocks keyboard input via CGEventTap, counts down in the Menu Bar and top-right HUD, and passes through VoiceOver, Force Quit, and Lock Screen shortcuts.
+            4. Anti-DoS Circuit Breaker & Per-App Policies: Auto-quarantines repeat focus-stealers (>= 3 in 2 minutes) and supports V2, V1, and Allowlist overrides.
+            5. Zero-PII SHA-256 Hash-Chained Forensic Audit Log: Searchable with Boolean & field operators and exportable as Ed25519-signed JSON or CSV.
+            """
+        case .insertSearchOperator:
+            return """
+            Use the quick operator buttons in the Forensic Audit Log search bar or type any operator directly:
+            • Boolean: AND, OR, NOT, (...)
+            • Exact phrase: "v2MinimizeAndLock"
+            • Exclusion: -source:com.apple.Safari
+            • Wildcard: source:com.apple.*
+            • Fields: source:, target:, action:, mode:, after:YYYY-MM-DD, before:YYYY-MM-DD, blocked:>0
             """
         case .legalAndLicenses:
             return """
@@ -33,6 +46,7 @@ enum HelpDocumentTopic: String, Identifiable {
             Zero-PII & Local-First Guarantee:
             • Plovren runs 100% locally and offline. No user accounts, cloud telemetry, or network calls are required.
             • Plovren inspects only Accessibility role metadata (e.g., AXTextField) and frontmost app bundle identifiers. It never reads, logs, stores, or transmits typed characters, textbox contents, or window titles.
+            • Forensic audit logs are SHA-256 hash-chained locally and can be exported with Ed25519 signatures.
 
             macOS Security Boundary:
             • System-level macOS Secure Event Input prompts (SIP, TCC, Keychain / SecurityAgent) cannot be intercepted by user-space applications.
@@ -42,9 +56,23 @@ enum HelpDocumentTopic: String, Identifiable {
             To report a security vulnerability or functional concern, please visit the Plovren support and security portal at:
             https://crispvanelabs.com/plovren/support
             """
+        case .searchOperatorReference:
+            return """
+            Tockslip / Sheafmark-Aligned Forensic Audit Search Reference:
+            • AND / OR / NOT / (...) — Combine expressions (implicit AND between space-separated terms)
+            • "exact phrase" — Match exact substring
+            • -term — Exclude matching entries (e.g. -mode:v1)
+            • prefix* — Wildcard matching (e.g. source:com.apple.*)
+            • source:<bundleID> — Focus-stealing App X
+            • target:<bundleID> — Protected textbox App Y
+            • action:<name> — v2MinimizeAndLock, v1DeferredBanner, antiDoSQuarantined
+            • mode:v2 | mode:v1 — Operating mode
+            • after:YYYY-MM-DD / before:YYYY-MM-DD — UTC date range
+            • blocked:>N, blocked:>=N, blocked:<N, blocked:<=N, blocked:N — Blocked keystroke count
+            """
         case .thirdPartyNotices:
             return """
-            Plovren v0.1.0 uses only native Apple macOS system frameworks (SwiftUI, AppKit, Foundation, ApplicationServices) with zero third-party runtime dependencies and zero third-party AI data sharing.
+            Plovren v0.1.0 uses only native Apple macOS system frameworks (SwiftUI, AppKit, Foundation, ApplicationServices, CryptoKit) with zero third-party runtime dependencies and zero third-party AI data sharing.
             """
         case .aboutPlovren:
             return """
@@ -105,6 +133,8 @@ struct DashboardView: View {
     @State private var policyBundleInput: String = ""
     @State private var selectedPolicyOverride: AppPolicyOverride = .allowlisted
     @State private var policyValidationError: String?
+    @State private var auditSearchQuery: String = ""
+    @State private var auditExportNotice: String?
 
     var body: some View {
         ScrollView {
@@ -116,6 +146,7 @@ struct DashboardView: View {
                 }
                 autoMinimiseProtectionCard
                 appPoliciesCard
+                forensicAuditCard
                 lockDurationCard
                 securityBoundaryCard
             }
@@ -159,7 +190,7 @@ struct DashboardView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Plovren")
                     .font(.title.bold())
-                Text("Anti-Typejacking Focus-Guard • Feature 4: Anti-DoS & App Policies")
+                Text("Anti-Typejacking Focus-Guard • Feature 5: Forensic Audit Log & Boolean Search")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
@@ -444,6 +475,148 @@ struct DashboardView: View {
             policyValidationError = nil
         case let invalid:
             policyValidationError = invalid.errorMessage
+        }
+    }
+
+    private var forensicAuditCard: some View {
+        let searchResult: (records: [AuditRecord], error: String?) = {
+            do {
+                let matched = try AuditSearchEngine.filter(
+                    records: monitor.auditRecords,
+                    query: auditSearchQuery
+                )
+                return (matched, nil)
+            } catch let err as AuditSearchParseError {
+                return ([], err.message)
+            } catch {
+                return ([], "Unable to evaluate search query.")
+            }
+        }()
+
+        return GroupBox {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("Forensic Audit Log & Boolean Search (Feature 5)")
+                        .font(.headline)
+                    Spacer()
+                    Text(monitor.auditChainVerification.summaryText)
+                        .font(.caption.bold())
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(
+                            Capsule().fill((monitor.auditChainVerification.isValid ? Color.green : Color.red).opacity(0.18))
+                        )
+                        .foregroundStyle(monitor.auditChainVerification.isValid ? .green : .red)
+                }
+
+                HStack(spacing: 8) {
+                    TextField("Search e.g. source:com.apple.* AND blocked:>0", text: $auditSearchQuery)
+                        .textFieldStyle(.roundedBorder)
+                        .accessibilityLabel("Search forensic audit log with Boolean operators")
+
+                    if !auditSearchQuery.isEmpty {
+                        Button("Clear") {
+                            auditSearchQuery = ""
+                        }
+                        .buttonStyle(PlovrenButtonStyle())
+                    }
+                }
+
+                HStack(spacing: 6) {
+                    ForEach(["AND", "OR", "NOT", "source:", "target:", "blocked:>0"], id: \.self) { token in
+                        Button(token) {
+                            appendSearchOperator(token)
+                        }
+                        .buttonStyle(PlovrenButtonStyle())
+                    }
+                }
+
+                if let parseError = searchResult.error {
+                    Text(parseError)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+
+                HStack(spacing: 8) {
+                    Button("Verify Hash Chain") {
+                        monitor.refreshAuditState()
+                    }
+                    .buttonStyle(PlovrenButtonStyle())
+
+                    Button("Export Signed JSON") {
+                        exportSignedAudit(format: "json", records: searchResult.records)
+                    }
+                    .buttonStyle(PlovrenButtonStyle())
+
+                    Button("Export Signed CSV") {
+                        exportSignedAudit(format: "csv", records: searchResult.records)
+                    }
+                    .buttonStyle(PlovrenButtonStyle())
+                }
+
+                if let notice = auditExportNotice {
+                    Text(notice)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Divider()
+
+                if searchResult.records.isEmpty {
+                    Text(auditSearchQuery.isEmpty ? "No forensic audit events recorded yet. Trigger a focus steal to record a SHA-256 hash-chained entry." : "No audit records match your search query.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(searchResult.records.prefix(15)) { record in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("\(record.timestampUTC) • \(record.action) (\(record.mode.uppercased()))")
+                                    .font(.caption.bold())
+                                Text("App X: \(record.sourceBundleID) → App Y: \(record.targetBundleID) • Blocked keys: \(record.blockedKeyCount) • Lock: \(record.lockDurationMs) ms")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                Text("SHA-256: \(String(record.entryHash.prefix(16)))…")
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(.secondary)
+                            }
+                            Divider()
+                        }
+                    }
+                }
+            }
+            .padding(6)
+        }
+    }
+
+    private func appendSearchOperator(_ token: String) {
+        let trimmed = auditSearchQuery.trimmingCharacters(in: .whitespaces)
+        if trimmed.isEmpty {
+            auditSearchQuery = token
+        } else {
+            auditSearchQuery = "\(trimmed) \(token)"
+        }
+    }
+
+    private func exportSignedAudit(format: String, records: [AuditRecord]) {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "plovren-signed-audit.\(format)"
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let destination = panel.url else {
+            return
+        }
+
+        do {
+            let signedExport = (format == "csv")
+                ? try monitor.exportSignedAuditCSV(filteredRecords: records)
+                : try monitor.exportSignedAuditJSON(filteredRecords: records)
+
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            let data = try encoder.encode(signedExport)
+            try data.write(to: destination, options: .atomic)
+            auditExportNotice = "Exported Ed25519-signed \(format.uppercased()) envelope (\(signedExport.recordCount) records, signature verified: \(signedExport.verifySignature()))."
+        } catch {
+            auditExportNotice = "Export failed: \(error.localizedDescription)"
         }
     }
 

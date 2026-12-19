@@ -64,6 +64,9 @@ struct PlovrenMainApp: App {
                 Button("Features and Usage guide") {
                     openMainDashboardAndShow(.featuresAndUsage)
                 }
+                Button("Insert Search Operator") {
+                    openMainDashboardAndShow(.insertSearchOperator)
+                }
                 Button("Legal & Licenses") {
                     openMainDashboardAndShow(.legalAndLicenses)
                 }
@@ -72,6 +75,9 @@ struct PlovrenMainApp: App {
                 }
                 Button("Report a Concern") {
                     openMainDashboardAndShow(.reportAConcern)
+                }
+                Button("Search Operator & Command Reference") {
+                    openMainDashboardAndShow(.searchOperatorReference)
                 }
                 Button("Third Party Notices & Consent") {
                     openMainDashboardAndShow(.thirdPartyNotices)
