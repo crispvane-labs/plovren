@@ -18,14 +18,20 @@ public final class AccessibilityTextMonitor: ObservableObject {
     }
     @Published public private(set) var lastFocusStealOutcome: FocusStealOutcome?
     @Published public private(set) var simulationCountdown: Int?
+    @Published public private(set) var keyboardLockState: KeyboardLockState = .unlocked
+    @Published public private(set) var keyboardGateError: String?
+    @Published public var lockDurationSeconds: Int = PlovrenConfiguration.defaultLockDurationSeconds
 
     private var tracker = ActiveTextboxTracker(hasAccessibilityPermission: false)
     private var focusStealDetector = FocusStealDetector()
+    private let keyboardGate = KeyboardGate()
     private var intentionalSwitchObserver: IntentionalSwitchObserver?
     private var lastObservedFrontmostPID: pid_t?
     private var workspaceObserver: NSObjectProtocol?
     private var pollTimer: Timer?
     private var simulationTimer: Timer?
+    private var lockCountdownTimer: Timer?
+    private var lockExpiresAt: Date?
     private var axObserver: AXObserver?
     private var observedPID: pid_t?
 
@@ -37,6 +43,8 @@ public final class AccessibilityTextMonitor: ObservableObject {
     isolated deinit {
         pollTimer?.invalidate()
         simulationTimer?.invalidate()
+        lockCountdownTimer?.invalidate()
+        _ = keyboardGate.disengage()
         intentionalSwitchObserver?.stop()
         if let workspaceObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(workspaceObserver)
@@ -92,6 +100,7 @@ public final class AccessibilityTextMonitor: ObservableObject {
         simulationTimer?.invalidate()
         simulationTimer = nil
         simulationCountdown = nil
+        unlockKeyboardNow()
         intentionalSwitchObserver?.stop()
         intentionalSwitchObserver = nil
         if let workspaceObserver {
@@ -117,6 +126,75 @@ public final class AccessibilityTextMonitor: ObservableObject {
 
     public func clearLastFocusStealOutcome() {
         lastFocusStealOutcome = nil
+    }
+
+    /// Immediately releases the keyboard block and clears the countdown state.
+    public func unlockKeyboardNow() {
+        lockCountdownTimer?.invalidate()
+        lockCountdownTimer = nil
+        lockExpiresAt = nil
+        _ = keyboardGate.disengage()
+        keyboardLockState = .unlocked
+        keyboardGateError = nil
+    }
+
+    /// Starts the global keyboard block for `lockDurationSeconds` alongside window minimisation.
+    private func engageKeyboardLock(event: FocusStealEvent, minimizeAction: WindowMinimizeAction) {
+        let totalSeconds = min(
+            max(lockDurationSeconds, PlovrenConfiguration.minLockDurationSeconds),
+            PlovrenConfiguration.maxLockDurationSeconds
+        )
+
+        let tapActive = keyboardGate.engage()
+        if !tapActive {
+            keyboardGateError = "Unable to activate global keyboard block. Confirm Plovren has Accessibility and Input Monitoring access in System Settings."
+        } else {
+            keyboardGateError = nil
+        }
+
+        lockCountdownTimer?.invalidate()
+        let expiresAt = Date().addingTimeInterval(TimeInterval(totalSeconds))
+        lockExpiresAt = expiresAt
+
+        keyboardLockState = .locked(
+            remainingSeconds: totalSeconds,
+            totalSeconds: totalSeconds,
+            blockedKeyCount: 0,
+            sourceAppBundleID: event.sourceAppBundleID,
+            targetAppBundleID: event.targetAppBundleID,
+            minimizeAction: minimizeAction
+        )
+
+        lockCountdownTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.tickKeyboardLockCountdown()
+            }
+        }
+    }
+
+    private func tickKeyboardLockCountdown() {
+        guard let expiresAt = lockExpiresAt,
+              case let .locked(_, total, _, sourceApp, targetApp, minimizeAction) = keyboardLockState else {
+            unlockKeyboardNow()
+            return
+        }
+
+        let remainingDouble = expiresAt.timeIntervalSinceNow
+        if remainingDouble <= 0 {
+            unlockKeyboardNow()
+            return
+        }
+
+        let remainingSeconds = max(1, Int(ceil(remainingDouble)))
+        let blockedCount = keyboardGate.currentBlockedKeyCount()
+        keyboardLockState = .locked(
+            remainingSeconds: remainingSeconds,
+            totalSeconds: total,
+            blockedKeyCount: blockedCount,
+            sourceAppBundleID: sourceApp,
+            targetAppBundleID: targetApp,
+            minimizeAction: minimizeAction
+        )
     }
 
     /// Schedules a harmless simulated focus steal by activating macOS Calculator after `delaySeconds`,
@@ -200,11 +278,14 @@ public final class AccessibilityTextMonitor: ObservableObject {
             selfBundleID: selfBundleID,
             now: Date()
         ) {
+            // Engage keyboard gate immediately so zero in-flight keystrokes slip through while minimising App Y
+            _ = keyboardGate.engage()
             let minimizeAction = WindowMinimizer.minimizeOrHide(pid: stealEvent.targetAppPID)
             lastFocusStealOutcome = FocusStealOutcome(
                 event: stealEvent,
                 minimizeAction: minimizeAction
             )
+            engageKeyboardLock(event: stealEvent, minimizeAction: minimizeAction)
         }
 
         attachObserverToFrontmostApp()

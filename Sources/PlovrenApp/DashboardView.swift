@@ -120,6 +120,7 @@ struct DashboardView: View {
         .frame(minWidth: 520, minHeight: 460)
         .onAppear {
             durationInput = String(appState.configuration.lockDurationSeconds)
+            monitor.lockDurationSeconds = appState.configuration.lockDurationSeconds
             monitor.startMonitoring()
         }
         .sheet(item: $appState.activeHelpTopic) { topic in
@@ -154,7 +155,7 @@ struct DashboardView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Plovren")
                     .font(.title.bold())
-                Text("Anti-Typejacking Focus-Guard • Feature 2: Focus-Steal Auto-Minimise")
+                Text("Anti-Typejacking Focus-Guard • Feature 3: Keyboard Block & Countdown HUD")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
@@ -293,6 +294,28 @@ struct DashboardView: View {
                         .foregroundStyle(.orange)
                 }
 
+                if case let .locked(remaining, total, blockedCount, sourceApp, targetApp, _) = monitor.keyboardLockState {
+                    Divider()
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Keyboard Input Blocked: \(remaining)s remaining (of \(total)s)")
+                            .font(.subheadline.bold())
+                            .foregroundStyle(.orange)
+                        Text("Blocked keystrokes: \(blockedCount) • \(targetApp) protected from \(sourceApp)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Button("Unlock Keyboard Now") {
+                            monitor.unlockKeyboardNow()
+                        }
+                        .buttonStyle(PlovrenButtonStyle())
+                    }
+                }
+
+                if let gateError = monitor.keyboardGateError {
+                    Text(gateError)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+
                 if let outcome = monitor.lastFocusStealOutcome {
                     Divider()
                     VStack(alignment: .leading, spacing: 4) {
@@ -389,6 +412,7 @@ struct DashboardView: View {
         switch PlovrenConfiguration.validateLockDurationInput(durationInput) {
         case let .valid(seconds):
             appState.configuration.lockDurationSeconds = seconds
+            monitor.lockDurationSeconds = seconds
             durationInput = String(seconds)
             durationValidationError = nil
             durationSavedNotice = "Saved: keyboard block duration set to \(seconds) seconds."

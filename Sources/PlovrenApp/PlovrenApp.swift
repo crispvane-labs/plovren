@@ -24,6 +24,7 @@ struct PlovrenMainApp: App {
     @NSApplicationDelegateAdaptor(PlovrenAppDelegate.self) private var appDelegate
     @StateObject private var monitor = AccessibilityTextMonitor()
     @StateObject private var appState = PlovrenAppState()
+    @State private var hudController = LockoutHUDController()
     @Environment(\.openWindow) private var openWindow
 
     var body: some Scene {
@@ -32,6 +33,8 @@ struct PlovrenMainApp: App {
                 .preferredColorScheme(appState.isDarkMode ? .dark : .light)
                 .onAppear {
                     appState.applyAppearance()
+                    monitor.lockDurationSeconds = appState.configuration.lockDurationSeconds
+                    hudController.bind(to: monitor, appState: appState)
                     appDelegate.onReopenMainWindow = {
                         openWindow(id: "main-dashboard")
                         NSApp.activate(ignoringOtherApps: true)
@@ -76,8 +79,17 @@ struct PlovrenMainApp: App {
 
         MenuBarExtra {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Plovren: \(monitor.status.menuBarTitle)")
-                    .font(.headline)
+                if let countdownLabel = monitor.keyboardLockState.menuBarCountdownLabel {
+                    Text("Plovren: \(countdownLabel)")
+                        .font(.headline)
+                    Button("Unlock Keyboard Now") {
+                        monitor.unlockKeyboardNow()
+                    }
+                    Divider()
+                } else {
+                    Text("Plovren: \(monitor.status.menuBarTitle)")
+                        .font(.headline)
+                }
 
                 if case let .textboxActive(appBundleID, role) = monitor.status {
                     Text("\(appBundleID) (\(role))")
@@ -85,7 +97,7 @@ struct PlovrenMainApp: App {
                         .foregroundStyle(.secondary)
                 }
 
-                Text("Auto-Minimise: \(monitor.isProtectionArmed ? "Armed" : "Paused")")
+                Text("Auto-Minimise & Block: \(monitor.isProtectionArmed ? "Armed" : "Paused")")
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
@@ -113,14 +125,20 @@ struct PlovrenMainApp: App {
                 Divider()
 
                 Button("Quit Plovren") {
+                    monitor.unlockKeyboardNow()
                     NSApp.terminate(nil)
                 }
             }
             .padding(8)
         } label: {
             HStack(spacing: 4) {
-                Image(systemName: monitor.status.menuBarSymbolName)
-                Text(monitor.status.menuBarTitle)
+                if let countdownLabel = monitor.keyboardLockState.menuBarCountdownLabel {
+                    Image(systemName: "lock.shield.fill")
+                    Text(countdownLabel)
+                } else {
+                    Image(systemName: monitor.status.menuBarSymbolName)
+                    Text(monitor.status.menuBarTitle)
+                }
             }
         }
         .menuBarExtraStyle(.menu)
